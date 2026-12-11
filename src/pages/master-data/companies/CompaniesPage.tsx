@@ -37,7 +37,7 @@ import TableSkeleton from '../../../components/common/TableSkeleton';
 import PageError from '../../../components/common/PageError';
 import LazyImage from '../../../components/common/LazyImage';
 import FilterManager, { type FilterField } from '../../../components/common/FilterManager';
-import ConfirmDialog from '../../../components/feedback/ConfirmDialog';
+import DeleteCompanyDialog from '../../../components/companies/DeleteCompanyDialog';
 import { COLORS } from '../../../constants/colors';
 import { getCompaniesApi } from '../../../generated/api/client';
 import type { Company as ApiCompany } from '../../../generated/api/api';
@@ -77,7 +77,6 @@ const CompaniesPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedIndustry, setSelectedIndustry] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
-  const [error, setError] = useState<string>('');
   const [successMessage, setSuccessMessage] = useState<string>('');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
@@ -87,10 +86,7 @@ const CompaniesPage: React.FC = () => {
   // State for filter popup
   const [filterAnchorEl, setFilterAnchorEl] = useState<HTMLButtonElement | null>(null);
   const filterOpen = Boolean(filterAnchorEl);
-  const [deleteDialog, setDeleteDialog] = useState<{ open: boolean; id: number | null }>({
-    open: false,
-    id: null,
-  });
+  const [deleteTarget, setDeleteTarget] = useState<Company | null>(null);
 
   // Debounce search for better performance
   const debouncedSearch = useDebounce(searchTerm, 300);
@@ -134,7 +130,6 @@ const CompaniesPage: React.FC = () => {
   const loadCompanies = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
-    setError('');
 
     try {
       const companiesApi = getCompaniesApi();
@@ -254,44 +249,6 @@ const CompaniesPage: React.FC = () => {
   const handleEdit = useCallback((companyId: number) => {
     navigate(`/companies/update/${companyId}`);
   }, [navigate]);
-
-  // Memoized delete handler with API
-  const handleDeleteClick = useCallback((id: number) => {
-    setDeleteDialog({ open: true, id });
-  }, []);
-
-  const handleDeleteConfirm = useCallback(async () => {
-    if (deleteDialog.id) {
-      try {
-        const companiesApi = getCompaniesApi();
-        await companiesApi.v1ApiCompaniesIdDelete(deleteDialog.id);
-
-        // Update local state
-        const updatedCompanies = companies.filter((company) => company.id !== deleteDialog.id);
-        setCompanies(updatedCompanies);
-
-        setSuccessMessage('Company deleted successfully');
-      } catch (err: unknown) {
-        console.error('Error deleting company:', err);
-        const apiError = err as { json?: () => Promise<{ message?: string }> };
-        if (apiError.json) {
-          try {
-            const errorData = await apiError.json();
-            setError(errorData.message || 'Failed to delete company. Please try again.');
-          } catch {
-            setError('Failed to delete company. Please try again.');
-          }
-        } else {
-          setError('Failed to delete company. Please try again.');
-        }
-      }
-    }
-    setDeleteDialog({ open: false, id: null });
-  }, [companies, deleteDialog.id]);
-
-  const handleDeleteCancel = useCallback(() => {
-    setDeleteDialog({ open: false, id: null });
-  }, []);
 
   // Preload Add Company page on button hover
   const handleAddButtonHover = useCallback(() => {
@@ -600,7 +557,7 @@ const CompaniesPage: React.FC = () => {
                         size="small"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDeleteClick(company.id);
+                          setDeleteTarget(company);
                         }}
                         sx={{ color: COLORS.error }}
                         aria-label={`Delete ${company.companyName}`}
@@ -643,28 +600,17 @@ const CompaniesPage: React.FC = () => {
         </Alert>
       </Snackbar>
 
-      {/* Error Snackbar */}
-      <Snackbar
-        open={!!error}
-        autoHideDuration={6000}
-        onClose={() => setError('')}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert onClose={() => setError('')} severity="error" sx={{ width: '100%' }}>
-          {error}
-        </Alert>
-      </Snackbar>
-
-      <ConfirmDialog
-        open={deleteDialog.open}
-        title="Delete Company"
-        message="Are you sure you want to delete this company? This action cannot be undone."
-        confirmText="Delete"
-        cancelText="Cancel"
-        confirmColor="error"
-        onConfirm={handleDeleteConfirm}
-        onCancel={handleDeleteCancel}
-      />
+      {deleteTarget && (
+        <DeleteCompanyDialog
+          company={{ id: deleteTarget.id, name: deleteTarget.companyName, isActive: deleteTarget.status === 'Active' }}
+          onClose={() => setDeleteTarget(null)}
+          onComplete={result => {
+            setDeleteTarget(null);
+            setSuccessMessage(result === 'deleted' ? 'Company deleted successfully' : 'Company set inactive');
+            void loadCompanies();
+          }}
+        />
+      )}
     </Box>
   );
 };

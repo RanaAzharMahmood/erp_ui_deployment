@@ -1,14 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box,
   Grid,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
-  Button,
   Snackbar,
   Alert,
 } from '@mui/material';
@@ -16,6 +10,7 @@ import { Image as ImageIcon, Circle as CircleIcon } from '@mui/icons-material';
 import PageHeader from '../../../components/common/PageHeader';
 import FormSection from '../../../components/common/FormSection';
 import StatusSelector from '../../../components/common/StatusSelector';
+import DeleteCompanyDialog from '../../../components/companies/DeleteCompanyDialog';
 import DangerZone from '../../../components/common/DangerZone';
 import ActionButtons from '../../../components/common/ActionButtons';
 import { CompanyFormFields, CompanyFormSkeleton, LogoUpload } from '../../../components/companies';
@@ -75,9 +70,8 @@ const UpdateCompanyPage: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [isLoading, setIsLoading] = useState(true);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [savedCompany, setSavedCompany] = useState<{ id: number; name: string; isActive: boolean } | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleteError, setDeleteError] = useState<string>('');
 
   const {
     formData,
@@ -117,6 +111,7 @@ const UpdateCompanyPage: React.FC = () => {
           return;
         }
 
+        setSavedCompany({ id: Number(id), name: company.name || company.companyName || '', isActive: company.isActive !== false });
         setFormData({
           companyName: company.name || company.companyName || '',
           ntnNumber: company.ntnNumber || '',
@@ -176,41 +171,6 @@ const UpdateCompanyPage: React.FC = () => {
     loadCompany();
   }, [id, navigate, setFormData, setLogoPreview, setError]);
 
-  // Handle delete with API
-  const handleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    setDeleteError('');
-
-    try {
-      const companiesApi = getCompaniesApi();
-
-      // Call API to delete
-      await companiesApi.v1ApiCompaniesIdDelete(Number(id));
-
-      setSuccessMessage('Company deleted successfully!');
-
-      // Close dialog and navigate
-      setDeleteDialogOpen(false);
-      setTimeout(() => {
-        navigate('/companies');
-      }, 1500);
-    } catch (err: unknown) {
-      console.error('Error deleting company:', err);
-      const apiError = err as { json?: () => Promise<{ message?: string }> };
-      if (apiError.json) {
-        try {
-          const errorData = await apiError.json();
-          setDeleteError(errorData.message || 'Failed to delete company. Please try again.');
-        } catch {
-          setDeleteError('Failed to delete company. Please try again.');
-        }
-      } else {
-        setDeleteError('Failed to delete company. Please try again.');
-      }
-      setIsDeleting(false);
-    }
-  }, [id, navigate, setSuccessMessage]);
-
   if (isLoading) {
     return <CompanyFormSkeleton />;
   }
@@ -259,45 +219,27 @@ const UpdateCompanyPage: React.FC = () => {
             <DangerZone
               onDelete={() => setDeleteDialogOpen(true)}
               itemName="company"
-              isDeleting={isDeleting}
             />
           </Box>
         </Grid>
       </Grid>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog
-        open={deleteDialogOpen}
-        onClose={() => !isDeleting && setDeleteDialogOpen(false)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle sx={{ fontWeight: 600 }}>Delete Company</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete this company? This action cannot be undone
-            and all associated data will be permanently removed.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions sx={{ p: 2.5, pt: 0 }}>
-          <Button
-            onClick={() => setDeleteDialogOpen(false)}
-            disabled={isDeleting}
-            sx={{ textTransform: 'none' }}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleDelete}
-            variant="contained"
-            color="error"
-            disabled={isDeleting}
-            sx={{ textTransform: 'none' }}
-          >
-            {isDeleting ? 'Deleting...' : 'Delete Company'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {deleteDialogOpen && savedCompany && (
+        <DeleteCompanyDialog
+          company={savedCompany}
+          onClose={() => setDeleteDialogOpen(false)}
+          onComplete={result => {
+            setDeleteDialogOpen(false);
+            if (result === 'deleted') {
+              navigate('/companies');
+            } else {
+              setSavedCompany({ ...savedCompany, isActive: false });
+              setFormData(prev => ({ ...prev, status: 'Inactive' }));
+              setSuccessMessage('Company set inactive');
+            }
+          }}
+        />
+      )}
 
       {/* Success Snackbar */}
       <Snackbar
@@ -311,25 +253,14 @@ const UpdateCompanyPage: React.FC = () => {
         </Alert>
       </Snackbar>
 
-      {/* Error Snackbar */}
       <Snackbar
-        open={!!error || !!deleteError}
+        open={!!error}
         autoHideDuration={6000}
-        onClose={() => {
-          setError('');
-          setDeleteError('');
-        }}
+        onClose={() => setError('')}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
       >
-        <Alert
-          onClose={() => {
-            setError('');
-            setDeleteError('');
-          }}
-          severity="error"
-          sx={{ width: '100%' }}
-        >
-          {error || deleteError}
+        <Alert onClose={() => setError('')} severity="error" sx={{ width: '100%' }}>
+          {error}
         </Alert>
       </Snackbar>
     </Box>
