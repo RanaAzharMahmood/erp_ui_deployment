@@ -5,7 +5,8 @@ import {
   initialPartyFormData,
   Company,
 } from '../components/parties/types';
-import { getPartiesApi, getCompaniesApi } from '../generated/api/client';
+import { getPartiesApi } from '../generated/api/client';
+import { useCompanies } from './useCompanies';
 import { validateEmail } from '../utils/validators';
 import {
   CreatePartyRequest,
@@ -17,13 +18,6 @@ import {
 interface UsePartyFormOptions {
   partyId?: string;
   mode: 'add' | 'update';
-}
-
-// Type for API company response
-interface ApiCompanyResponse {
-  id?: number;
-  name?: string;
-  companyName?: string;
 }
 
 // Type for API error with json method
@@ -60,7 +54,7 @@ export const usePartyForm = ({ partyId, mode }: UsePartyFormOptions): UsePartyFo
   const navigate = useNavigate();
   const [formData, setFormData] = useState<PartyFormData>(initialPartyFormData);
   const [fieldErrors, setFieldErrors] = useState<PartyFieldErrors>({});
-  const [companies, setCompanies] = useState<Company[]>([]);
+  const { companies, error: companyError } = useCompanies();
   const [selectedCompanies, setSelectedCompanies] = useState<number[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -72,22 +66,6 @@ export const usePartyForm = ({ partyId, mode }: UsePartyFormOptions): UsePartyFo
   useEffect(() => {
     const loadData = async () => {
       try {
-        // Load companies from API
-        try {
-          const companiesApi = getCompaniesApi();
-          const companiesResponse = await companiesApi.v1ApiCompaniesGet(true);
-          if (companiesResponse.data) {
-            const apiCompanies = companiesResponse.data.map((c: ApiCompanyResponse) => ({
-              id: c.id ?? 0,
-              name: c.name || c.companyName || '',
-            }));
-            setCompanies(apiCompanies);
-          }
-        } catch (companyError) {
-          console.error('Error loading companies from API:', companyError);
-          setError('Failed to load companies');
-        }
-
         // Load party data for update mode
         if (mode === 'update' && partyId) {
           try {
@@ -332,7 +310,7 @@ export const usePartyForm = ({ partyId, mode }: UsePartyFormOptions): UsePartyFo
     isSubmitting,
     isDeleting,
     loading,
-    error,
+    error: error || companyError || '',
     successMessage,
     handleInputChange,
     handleSelectChange,

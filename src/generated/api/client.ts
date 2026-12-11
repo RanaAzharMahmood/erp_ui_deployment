@@ -203,7 +203,7 @@ export interface ChartOfAccountFilters {
 // Custom fetch wrapper that includes credentials for httpOnly cookie authentication
 // Falls back to localStorage token for backward compatibility during migration
 // For non-admin users, automatically injects companyId into GET requests
-const fetchWithCredentials: typeof fetch = (url: string | Request | URL, init?: RequestInit) => {
+export const fetchWithCredentials: typeof fetch = (url: string | Request | URL, init?: RequestInit) => {
   const headers = new Headers(init?.headers || {});
 
   // Fallback: Add Authorization header from localStorage if available
@@ -883,6 +883,7 @@ export interface JournalEntry {
   totalDebit: number;
   totalCredit: number;
   status: JournalEntryStatus;
+  entryType?: 'standard' | 'memorandum';
   postedAt?: string;
   postedBy?: number;
   postedByName?: string;
@@ -1192,7 +1193,13 @@ export const getCustomersApi = () => new CustomersApi(getApiConfig(), undefined,
 export type ExpenseStatus = 'draft' | 'approved' | 'paid' | 'void';
 export type PaymentMethod = 'cash' | 'bank' | 'credit';
 
+export interface DocumentBreakdown {
+  lines: Array<{ description: string; amount: number }>;
+  discount: number;
+}
+
 export interface Expense {
+  breakdown?: DocumentBreakdown | null;
   id: number;
   expenseNumber: string;
   date: string;
@@ -1222,6 +1229,7 @@ export interface Expense {
 }
 
 export interface CreateExpenseRequest {
+  breakdown?: DocumentBreakdown | null;
   expenseNumber?: string;
   date: string;
   vendorId?: number;
@@ -1239,6 +1247,7 @@ export interface CreateExpenseRequest {
 }
 
 export interface UpdateExpenseRequest {
+  breakdown?: DocumentBreakdown | null;
   expenseNumber?: string;
   date?: string;
   vendorId?: number;
@@ -1440,6 +1449,8 @@ export const getJournalEntriesApi = () => new JournalEntriesApi(getApiConfig(), 
 export type BankDepositStatus = 'pending' | 'completed' | 'void';
 
 export interface BankDeposit {
+  breakdown?: DocumentBreakdown | null;
+  sourceAccountId?: number;
   id: number;
   depositNumber: string;
   date: string;
@@ -1459,6 +1470,8 @@ export interface BankDeposit {
 }
 
 export interface CreateBankDepositRequest {
+  breakdown?: DocumentBreakdown | null;
+  sourceAccountId?: number;
   depositNumber?: string;
   date: string;
   bankAccountId: number;
@@ -1470,6 +1483,8 @@ export interface CreateBankDepositRequest {
 }
 
 export interface UpdateBankDepositRequest {
+  breakdown?: DocumentBreakdown | null;
+  sourceAccountId?: number;
   date?: string;
   bankAccountId?: number;
   amount?: number;
@@ -1894,6 +1909,9 @@ export interface SalesReturn {
   reason?: string;
   status: SalesReturnStatus;
   notes?: string;
+  paymentMethod?: string;
+  accountNumber?: string;
+  receiptImage?: string;
   companyId: number;
   companyName?: string;
   isActive: boolean;
@@ -2718,6 +2736,9 @@ export interface PurchaseReturn {
   reason?: string;
   status: PurchaseReturnStatus;
   notes?: string;
+  paymentMethod?: string;
+  accountNumber?: string;
+  receiptImage?: string;
   companyId: number;
   companyName?: string;
   isActive: boolean;

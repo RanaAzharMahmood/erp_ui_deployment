@@ -1,3 +1,4 @@
+import { useAuth } from '../../../contexts/AuthContext';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -50,6 +51,8 @@ type Order = 'asc' | 'desc';
 type BankDepositOrderBy = 'companyName' | 'date' | 'depositNumber' | 'reference' | 'amount' | 'status';
 
 const BankDepositListPage: React.FC = () => {
+  const { user } = useAuth();
+  const canWrite = user?.roleName.toLowerCase() === 'admin';
   const navigate = useNavigate();
   const [deposits, setDeposits] = useState<BankDeposit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -404,7 +407,7 @@ const BankDepositListPage: React.FC = () => {
           Export to CSV
         </Button>
 
-        <Button
+        {canWrite && <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={handleAddDeposit}
@@ -415,7 +418,7 @@ const BankDepositListPage: React.FC = () => {
           }}
         >
           Add Bank Deposit
-        </Button>
+        </Button>}
       </Box>
 
       {/* Filter Popover */}
@@ -608,7 +611,7 @@ const BankDepositListPage: React.FC = () => {
                 <TableRow>
                   <TableCell colSpan={7} align="center" sx={{ py: 8 }}>
                     <Typography color="text.secondary">
-                      No deposits found. Click "Add Bank Deposit" to add one.
+                      No deposits found.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -635,7 +638,7 @@ const BankDepositListPage: React.FC = () => {
                         />
                       </TableCell>
                       <TableCell>
-                        {deposit.status === 'pending' && (
+                        {canWrite && deposit.status === 'pending' && (
                           <>
                             <IconButton
                               size="small"
@@ -671,7 +674,7 @@ const BankDepositListPage: React.FC = () => {
                             </IconButton>
                           </>
                         )}
-                        {deposit.status === 'completed' && (
+                        {canWrite && deposit.status === 'completed' && (
                           <IconButton
                             size="small"
                             onClick={() => handleVoidDeposit(deposit.id)}

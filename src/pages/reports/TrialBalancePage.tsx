@@ -1,3 +1,4 @@
+import { useCompany } from '../../contexts/CompanyContext';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   Box,
@@ -52,20 +53,21 @@ const ACCOUNT_TYPE_COLORS: Record<string, string> = {
 
 const TrialBalancePage: React.FC = () => {
   const { user } = useAuth();
+  const { selectedCompany } = useCompany();
   const isAdmin = user?.roleName?.toLowerCase() === 'admin';
 
   const [companies, setCompanies] = useState<Array<{ id: number; name: string }>>([]);
   const [companiesLoaded, setCompaniesLoaded] = useState(false);
-  const [selectedCompanyId, setSelectedCompanyId] = useState<number | ''>(
-    !isAdmin && user?.selectedCompanyId ? user.selectedCompanyId : ''
-  );
+  const [adminCompanyId, setSelectedCompanyId] = useState<number | ''>('');
+  const selectedCompanyId = isAdmin ? adminCompanyId : selectedCompany?.id || '';
   const [asOf, setAsOf] = useState<string>(new Date().toISOString().slice(0, 10));
   const [lines, setLines] = useState<TrialBalanceLine[]>([]);
   const [reportAsOf, setReportAsOf] = useState<string>('');
   const [totalDebit, setTotalDebit] = useState(0);
   const [totalCredit, setTotalCredit] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
-  const [hasRun, setHasRun] = useState(false);
+  const [generatedFor, setGeneratedFor] = useState<{ companyId: number; asOf: string } | null>(null);
+  const hasRun = generatedFor?.companyId === selectedCompanyId && generatedFor.asOf === asOf;
   const [loadError, setLoadError] = useState<unknown>(null);
 
   // Load companies for admin selector (lazy — on first render)
@@ -97,7 +99,7 @@ const TrialBalancePage: React.FC = () => {
       setTotalDebit(result.data.totalDebit);
       setTotalCredit(result.data.totalCredit);
       setReportAsOf(result.data.asOf);
-      setHasRun(true);
+      setGeneratedFor({ companyId: selectedCompanyId, asOf });
     } catch (err) {
       setLoadError(err);
     } finally {
@@ -134,7 +136,7 @@ const TrialBalancePage: React.FC = () => {
               <Select
                 value={selectedCompanyId}
                 label="Company"
-                onChange={(e) => { setSelectedCompanyId(e.target.value as number); setHasRun(false); }}
+                onChange={(e) => setSelectedCompanyId(e.target.value as number)}
               >
                 {companies.map((c) => (
                   <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>
@@ -147,7 +149,7 @@ const TrialBalancePage: React.FC = () => {
             label="As of Date"
             type="date"
             value={asOf}
-            onChange={(e) => { setAsOf(e.target.value); setHasRun(false); }}
+            onChange={(e) => setAsOf(e.target.value)}
             size="small"
             InputLabelProps={{ shrink: true }}
             sx={{ width: 180 }}

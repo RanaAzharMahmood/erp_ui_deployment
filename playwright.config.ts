@@ -4,6 +4,8 @@ import { defineConfig, devices } from '@playwright/test'
  * Playwright configuration for ERP UI E2E tests
  * See https://playwright.dev/docs/test-configuration
  */
+const baseURL = process.env.BASE_URL || 'http://localhost:3000'
+
 export default defineConfig({
   testDir: './e2e',
   /* Run tests in files in parallel */
@@ -22,7 +24,7 @@ export default defineConfig({
   /* Shared settings for all the projects below */
   use: {
     /* Base URL to use in actions like `await page.goto('/')` */
-    baseURL: process.env.BASE_URL || 'http://localhost:5173',
+    baseURL,
     /* Collect trace when retrying the failed test */
     trace: 'on-first-retry',
     /* Take screenshot on failure */
@@ -35,7 +37,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], channel: process.env.PLAYWRIGHT_CHANNEL },
     },
     // Uncomment for additional browser testing
     // {
@@ -51,7 +53,7 @@ export default defineConfig({
   /* Run your local dev server before starting the tests */
   webServer: {
     command: 'npm run dev',
-    url: 'http://localhost:5173',
+    url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,
   },

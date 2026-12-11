@@ -115,12 +115,16 @@ export const authService = {
    * Persist selected company for the current user
    */
   async selectCompany(companyId: number): Promise<void> {
-    await fetch(`${API_BASE_URL}/v1/api/users/me/company`, {
+    const response = await fetch(`${API_BASE_URL}/v1/api/users/me/company`, {
       method: 'PUT',
       headers: getHeaders(),
       credentials: 'include',
       body: JSON.stringify({ companyId }),
     })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      throw new Error(error.message || 'Failed to select company. Please try again.')
+    }
   },
 }
 

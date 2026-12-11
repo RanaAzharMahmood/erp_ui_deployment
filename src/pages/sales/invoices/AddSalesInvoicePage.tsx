@@ -1,3 +1,4 @@
+import { submissionMessage } from '../../../utils/submissionMessage';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -453,13 +454,10 @@ const AddSalesInvoicePage: React.FC = () => {
         stockConfirmed: formData.stockConfirmed,
       };
 
-      if (isEditMode && id) {
-        // Status is auto-derived on the backend from paidAmount/totalAmount - do not send it
-        await api.update(Number(id), apiData);
-      } else {
-        await api.create(apiData);
-      }
-      setSuccessMessage(isEditMode ? 'Invoice updated successfully!' : 'Invoice created successfully!');
+      const response = isEditMode && id
+        ? await api.update(Number(id), apiData)
+        : await api.create(apiData);
+      setSuccessMessage(submissionMessage(response, isEditMode ? 'Invoice updated successfully!' : 'Invoice created successfully!'));
 
       setTimeout(() => {
         navigate('/sales/invoice');

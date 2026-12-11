@@ -88,6 +88,7 @@ export interface ExpenseResponse {
 }
 
 export interface DeleteExpenseResponse {
+  requiresApproval?: boolean;
   success: boolean;
   message: string;
   data: null;

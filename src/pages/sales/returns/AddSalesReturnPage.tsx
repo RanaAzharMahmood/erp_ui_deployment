@@ -42,7 +42,6 @@ import {
   getSalesReturnsApi,
 } from '../../../generated/api/client';
 import type {
-  LineItem,
   SalesReturnFormData,
   CompanyOption,
   CustomerOption,
@@ -51,6 +50,9 @@ import type {
   ReturnStatus,
   SelectChangeValue,
 } from '../../../types/invoice.types';
+
+import { isFullInvoiceReturn, roundMoney, toReturnFormLines, type ReturnFormLine } from '../../../utils/returnLines';
+import type { SalesReturn } from '../../../generated/api/client';
 
 const PAYMENT_METHODS = ['Hand in Cash', 'Bank Transfer (Online)', 'Cheque'];
 
@@ -75,9 +77,8 @@ const AddSalesReturnPage: React.FC = () => {
     accountNumber: '',
     remarks: '',
     status: 'Pending',
-    refundAmount: 0,
   });
-  const [lineItems, setLineItems] = useState<LineItem[]>([
+  const [lineItems, setLineItems] = useState<ReturnFormLine[]>([
     { id: '1', itemId: '', quantity: 0, rate: 0, amount: 0 },
   ]);
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
@@ -85,7 +86,8 @@ const AddSalesReturnPage: React.FC = () => {
   const [items, setItems] = useState<ItemOption[]>([]);
   const [receiptImage, setReceiptImage] = useState<string>('');
   const [invoiceDiscount, setInvoiceDiscount] = useState(0);
-  const [invoiceTax, setInvoiceTax] = useState(0);
+  const [savedReturn, setSavedReturn] = useState<SalesReturn>();
+  const [loadedInvoiceId, setLoadedInvoiceId] = useState('');
   const [invoicePaidAmount, setInvoicePaidAmount] = useState(0);
   const [originalStatus, setOriginalStatus] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -157,33 +159,31 @@ const AddSalesReturnPage: React.FC = () => {
   // Prefill line items when an invoice is selected
   useEffect(() => {
     if (!formData.originalInvoice) return;
+    let active = true;
     const loadInvoiceDetails = async () => {
       try {
-        const invoicesApi = getSalesInvoicesApi();
-        const response = await invoicesApi.getById(Number(formData.originalInvoice));
-        const inv = response.data;
-        if (inv?.lines && inv.lines.length > 0) {
-          setLineItems(inv.lines.map((l) => ({
-            id: String(l.id || Date.now()),
-            itemId: String(l.itemId),
-            quantity: l.quantity,
-            rate: l.unitPrice,
-            amount: l.lineTotal,
-          })));
+        const response = await getSalesInvoicesApi().getById(Number(formData.originalInvoice));
+        if (!active) return;
+        const invoice = response.data;
+        if (!invoice?.lines?.length) throw new Error('Invoice lines unavailable');
+        const existing = savedReturn && String(savedReturn.salesInvoiceId) === formData.originalInvoice;
+        if (!existing || (savedReturn.status === 'draft' && isFullInvoiceReturn(savedReturn.lines || [], invoice.lines))) {
+          if (invoice.lines.some(line => !line.itemId)) throw new Error('This invoice contains a line without a stock item.');
+          setLineItems(toReturnFormLines(invoice.lines, 'invoice'));
+          setInvoiceDiscount(invoice.discountAmount);
+        } else {
+          setLineItems(toReturnFormLines(savedReturn.lines || [], 'return'));
+          setInvoiceDiscount(roundMoney(savedReturn.subtotal + savedReturn.taxAmount - savedReturn.totalAmount));
         }
-        // Prefill invoice summary fields
-        if (inv) {
-          setInvoiceDiscount(inv.discountAmount || 0);
-          setInvoiceTax(inv.taxAmount || 0);
-          setInvoicePaidAmount(inv.paidAmount || 0);
-          setFormData((prev) => ({ ...prev, refundAmount: inv.paidAmount || 0 }));
-        }
+        setInvoicePaidAmount(invoice.paidAmount || 0);
+        setLoadedInvoiceId(formData.originalInvoice);
       } catch (err) {
-        console.error('Error loading invoice details:', err);
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load the selected invoice.');
       }
     };
     loadInvoiceDetails();
-  }, [formData.originalInvoice]);
+    return () => { active = false; };
+  }, [formData.originalInvoice, savedReturn]);
 
   // Load items and existing return data
   useEffect(() => {
@@ -224,6 +224,9 @@ const AddSalesReturnPage: React.FC = () => {
             const returnResponse = await salesReturnsApi.getById(Number(id));
             if (returnResponse.data) {
               const returnData = returnResponse.data;
+              setSavedReturn(returnData);
+              setReceiptImage(returnData.receiptImage || '');
+              setInvoiceDiscount(roundMoney(returnData.subtotal + returnData.taxAmount - returnData.totalAmount));
               const mappedStatus = (returnData.status === 'approved' || returnData.status === 'completed' ? 'Approved' : returnData.status === 'cancelled' ? 'Rejected' : 'Pending') as ReturnStatus;
               setOriginalStatus(mappedStatus);
               setFormData({
@@ -233,21 +236,12 @@ const AddSalesReturnPage: React.FC = () => {
                 originalInvoice: returnData.salesInvoiceId ? String(returnData.salesInvoiceId) : '',
                 date: returnData.date,
                 returnReason: returnData.reason || '',
-                paymentMethod: '',
-                accountNumber: '',
+                paymentMethod: returnData.paymentMethod || '',
+                accountNumber: returnData.accountNumber || '',
                 remarks: returnData.notes || '',
                 status: mappedStatus,
-                refundAmount: returnData.totalAmount || 0,
               });
-              if (returnData.lines) {
-                setLineItems(returnData.lines.map((l) => ({
-                  id: String(l.id || Date.now()),
-                  itemId: String(l.itemId),
-                  quantity: l.quantity,
-                  rate: l.unitPrice,
-                  amount: l.lineTotal,
-                })));
-              }
+              if (returnData.lines) setLineItems(toReturnFormLines(returnData.lines, 'return'));
             }
           } catch (err) {
             console.error('Error loading return from API:', err);
@@ -276,19 +270,23 @@ const AddSalesReturnPage: React.FC = () => {
 
   const resetInvoiceSummary = useCallback(() => {
     setInvoiceDiscount(0);
-    setInvoiceTax(0);
+    setLoadedInvoiceId('');
     setInvoicePaidAmount(0);
   }, []);
 
   const handleSelectChange = useCallback((name: string, value: SelectChangeValue) => {
     if (name === 'companyId') {
       // Reset customer, invoice, and line items when company changes
-      setFormData((prev) => ({ ...prev, companyId: value as number | '', customerId: '', originalInvoice: '', refundAmount: 0 }));
+      setFormData((prev) => ({ ...prev, companyId: value as number | '', customerId: '', originalInvoice: '' }));
       setLineItems([{ id: '1', itemId: '', quantity: 0, rate: 0, amount: 0 }]);
       resetInvoiceSummary();
     } else if (name === 'customerId') {
       // Reset invoice when customer changes
-      setFormData((prev) => ({ ...prev, customerId: String(value), originalInvoice: '', refundAmount: 0 }));
+      setFormData((prev) => ({ ...prev, customerId: String(value), originalInvoice: '' }));
+      setLineItems([{ id: '1', itemId: '', quantity: 0, rate: 0, amount: 0 }]);
+      resetInvoiceSummary();
+    } else if (name === 'originalInvoice') {
+      setFormData(prev => ({ ...prev, originalInvoice: String(value) }));
       setLineItems([{ id: '1', itemId: '', quantity: 0, rate: 0, amount: 0 }]);
       resetInvoiceSummary();
     } else {
@@ -348,7 +346,8 @@ const AddSalesReturnPage: React.FC = () => {
 
   // Calculate totals
   const grossAmount = lineItems.reduce((sum, item) => sum + (item.amount || 0), 0);
-  const netAmount = grossAmount - invoiceDiscount + invoiceTax;
+  const invoiceTax = roundMoney(lineItems.reduce((sum, line) => sum + (line.taxAmount || 0), 0));
+  const netAmount = roundMoney(grossAmount - invoiceDiscount + invoiceTax);
 
   const handleSubmit = useCallback(async () => {
     if (!formData.customerId) {
@@ -359,11 +358,6 @@ const AddSalesReturnPage: React.FC = () => {
       setError('Date is required');
       return;
     }
-    if (!formData.paymentMethod) {
-      setError('Payment method is required');
-      return;
-    }
-
     // Validate image upload for Bank Transfer and Cheque
     if (requiresImageAndAccount && !receiptImage) {
       setError('Receipt image is required for Bank Transfer and Cheque payments');
@@ -392,11 +386,12 @@ const AddSalesReturnPage: React.FC = () => {
         companyId: formData.companyId ? Number(formData.companyId) : 1,
         lines: lineItems.filter(l => l.itemId).map((l) => ({
           itemId: Number(l.itemId),
-          description: items.find(i => i.id === l.itemId)?.name || '',
+          description: l.description || items.find(i => i.id === l.itemId)?.name || '',
           quantity: l.quantity,
           unitPrice: l.rate,
-          taxAmount: 0,
-          lineTotal: l.amount,
+          taxId: l.taxId,
+          taxAmount: l.taxAmount || 0,
+          lineTotal: roundMoney(l.amount + (l.taxAmount || 0)),
         })),
       };
 
@@ -560,7 +555,7 @@ const AddSalesReturnPage: React.FC = () => {
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Typography variant="body2" sx={{ mb: 0.5, fontWeight: 500 }}>
-                  Payment Method
+                  Payment Method (for reference)
                 </Typography>
                 <FormControl fullWidth size="small">
                   <Select
@@ -721,7 +716,7 @@ const AddSalesReturnPage: React.FC = () => {
             <Divider sx={{ my: 3 }} />
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, maxWidth: 400, ml: 'auto' }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Typography variant="body2" color="text.secondary">Gross Amount:</Typography>
+                <Typography variant="body2" color="text.secondary">Subtotal before tax:</Typography>
                 <Typography variant="body2" sx={{ fontWeight: 500 }}>{grossAmount.toFixed(2)} PKR</Typography>
               </Box>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -734,26 +729,12 @@ const AddSalesReturnPage: React.FC = () => {
               </Box>
               <Divider />
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>Net Amount:</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>Customer Credit:</Typography>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{netAmount.toFixed(2)} PKR</Typography>
               </Box>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Typography variant="body2" color="text.secondary">Actual Paid Amount:</Typography>
+                <Typography variant="body2" color="text.secondary">Paid on Invoice:</Typography>
                 <Typography variant="body2" sx={{ fontWeight: 500 }}>{invoicePaidAmount.toFixed(2)} PKR</Typography>
-              </Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Typography variant="body2" color="text.secondary">Refund Amount:</Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="body2">PKR</Typography>
-                  <TextField
-                    type="number"
-                    value={formData.refundAmount}
-                    onChange={(e) => handleSelectChange('refundAmount', Math.max(0, parseFloat(e.target.value) || 0))}
-                    size="small"
-                    inputProps={{ min: 0 }}
-                    sx={{ width: 120, '& .MuiOutlinedInput-root': { bgcolor: 'white' } }}
-                  />
-                </Box>
               </Box>
             </Box>
           </FormSection>
@@ -880,7 +861,7 @@ const AddSalesReturnPage: React.FC = () => {
               fullWidth
               variant="contained"
               onClick={handleSubmit}
-              disabled={isSubmitting}
+              disabled={isSubmitting || (hasInvoice && loadedInvoiceId !== formData.originalInvoice)}
               startIcon={<SaveIcon />}
               sx={{
                 py: 1.5,

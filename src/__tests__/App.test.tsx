@@ -19,6 +19,7 @@ vi.mock('../contexts/AuthContext', () => ({
     login: vi.fn().mockResolvedValue({ success: true, message: 'Login successful' }),
     logout: vi.fn().mockResolvedValue(undefined),
     refreshToken: vi.fn().mockResolvedValue(true),
+    refreshCurrentUser: vi.fn().mockResolvedValue(undefined),
     hasPermission: vi.fn().mockReturnValue(false),
   })),
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -44,6 +45,7 @@ vi.mock('../components/layout/DashboardLayout', () => ({
 
 // Import App after mocks are set up
 import App from '../App'
+import { CompanyProvider } from '../contexts/CompanyContext'
 import { useAuth } from '../contexts/AuthContext'
 
 describe('App Component', () => {
@@ -62,12 +64,13 @@ describe('App Component', () => {
         login: vi.fn().mockResolvedValue({ success: true, message: 'Login successful' }),
         logout: vi.fn().mockResolvedValue(undefined),
         refreshToken: vi.fn().mockResolvedValue(true),
+        refreshCurrentUser: vi.fn().mockResolvedValue(undefined),
         hasPermission: vi.fn().mockReturnValue(false),
       })
     })
 
     it('renders the dashboard layout for authenticated users', async () => {
-      renderWithMemoryRouter(<App />, { initialEntries: ['/dashboard'] })
+      renderWithMemoryRouter(<CompanyProvider><App /></CompanyProvider>, { initialEntries: ['/dashboard'] })
 
       await waitFor(() => {
         expect(screen.getByTestId('dashboard-layout')).toBeInTheDocument()
@@ -75,7 +78,7 @@ describe('App Component', () => {
     })
 
     it('redirects from root to dashboard', async () => {
-      renderWithMemoryRouter(<App />, { initialEntries: ['/'] })
+      renderWithMemoryRouter(<CompanyProvider><App /></CompanyProvider>, { initialEntries: ['/'] })
 
       await waitFor(() => {
         expect(screen.getByTestId('dashboard-layout')).toBeInTheDocument()
@@ -83,11 +86,11 @@ describe('App Component', () => {
     })
 
     it('redirects authenticated users from login page to home', async () => {
-      renderWithMemoryRouter(<App />, { initialEntries: ['/login'] })
+      renderWithMemoryRouter(<CompanyProvider><App /></CompanyProvider>, { initialEntries: ['/login'] })
 
       await waitFor(() => {
         // Should redirect to dashboard, not show login page
-        expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
+        expect(screen.getByTestId('dashboard-layout')).toBeInTheDocument()
       })
     })
   })
@@ -103,12 +106,13 @@ describe('App Component', () => {
         login: vi.fn().mockResolvedValue({ success: false, message: 'Invalid credentials' }),
         logout: vi.fn().mockResolvedValue(undefined),
         refreshToken: vi.fn().mockResolvedValue(false),
+        refreshCurrentUser: vi.fn().mockResolvedValue(undefined),
         hasPermission: vi.fn().mockReturnValue(false),
       })
     })
 
     it('shows login page for unauthenticated users', async () => {
-      renderWithMemoryRouter(<App />, { initialEntries: ['/login'] })
+      renderWithMemoryRouter(<CompanyProvider><App /></CompanyProvider>, { initialEntries: ['/login'] })
 
       await waitFor(() => {
         expect(screen.getByTestId('login-page')).toBeInTheDocument()
@@ -116,10 +120,10 @@ describe('App Component', () => {
     })
 
     it('redirects unauthenticated users to login page', async () => {
-      renderWithMemoryRouter(<App />, { initialEntries: ['/dashboard'] })
+      renderWithMemoryRouter(<CompanyProvider><App /></CompanyProvider>, { initialEntries: ['/dashboard'] })
 
       await waitFor(() => {
-        expect(screen.queryByTestId('dashboard-layout')).not.toBeInTheDocument()
+        expect(screen.getByTestId('login-page')).toBeInTheDocument()
       })
     })
   })

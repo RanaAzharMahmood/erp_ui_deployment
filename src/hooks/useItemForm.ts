@@ -2,9 +2,12 @@ import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ItemFormData, SelectOption, INITIAL_ITEM_FORM_DATA } from '../components/items/types';
 import { itemSchema, validateForm as zodValidateForm } from '../schemas';
-import { getItemsApi, getCategoriesApi, getCompaniesApi } from '../generated/api/client';
+import { getItemsApi, getCategoriesApi } from '../generated/api/client';
 import { useCompany } from '../contexts/CompanyContext';
 import { useAuth } from '../contexts/AuthContext';
+
+import { useCompanies } from './useCompanies';
+import { submissionMessage } from '../utils/submissionMessage';
 
 interface UseItemFormOptions {
   itemId?: string;
@@ -17,12 +20,6 @@ export type ItemFieldErrors = Record<string, string>;
 interface ApiCategoryResponse {
   id?: number;
   categoryName?: string;
-}
-
-// Type for API company response
-interface ApiCompanyResponse {
-  id?: number;
-  name?: string;
 }
 
 // Type for API item response
@@ -85,30 +82,17 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
   });
   const [fieldErrors, setFieldErrors] = useState<ItemFieldErrors>({});
   const [categories, setCategories] = useState<SelectOption[]>([]);
-  const [companies, setCompanies] = useState<SelectOption[]>([]);
+  const { companies, error: companyError } = useCompanies();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [loading, setLoading] = useState(!!itemId);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Load companies and existing item data from API
+  // Load existing item data for edit mode
   useEffect(() => {
     const loadData = async () => {
       try {
-        // Load companies from API
-        const companiesApi = getCompaniesApi();
-        const companiesResponse = await companiesApi.v1ApiCompaniesGet(true);
-        if (companiesResponse.data) {
-          setCompanies(
-            companiesResponse.data.map((c: ApiCompanyResponse) => ({
-              id: c.id ?? 0,
-              name: c.name ?? '',
-            }))
-          );
-        }
-
-        // Load existing item data if itemId is provided (edit mode)
         if (itemId) {
           const itemsApi = getItemsApi();
           const itemResponse = await itemsApi.v1ApiItemsIdGet(Number(itemId));
@@ -148,6 +132,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
 
   // Load categories filtered by company and fetch next item code when companyId changes
   useEffect(() => {
+    let current = true;
     const loadCategories = async () => {
       if (!formData.companyId) {
         setCategories([]);
@@ -156,7 +141,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
       try {
         const categoriesApi = getCategoriesApi();
         const categoriesResponse = await categoriesApi.v1ApiCategoriesGet(true, Number(formData.companyId));
-        if (categoriesResponse.data) {
+        if (current && categoriesResponse.data) {
           setCategories(
             categoriesResponse.data.map((c: ApiCategoryResponse) => ({
               id: c.id ?? 0,
@@ -166,26 +151,25 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
         }
       } catch (err: unknown) {
         console.error('Error loading categories:', err);
-        setCategories([]);
+        if (current) setCategories([]);
       }
     };
 
     // Fetch next item code for display (create mode only)
     const fetchNextItemCode = async () => {
-      if (itemId) return; // Skip in edit mode
+      if (itemId || !formData.companyId) return;
       try {
         const baseUrl = import.meta.env.VITE_API_URL || import.meta.env.REACT_APP_API_URL || 'http://localhost:8000';
-        const companyParam = formData.companyId ? `?companyId=${formData.companyId}` : '';
         const token = localStorage.getItem('token') || localStorage.getItem('authToken');
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
-        const response = await fetch(`${baseUrl}/v1/api/items/next-code${companyParam}`, {
+        const response = await fetch(`${baseUrl}/v1/api/items/next-code?companyId=${formData.companyId}`, {
           credentials: 'include',
           headers,
         });
         if (response.ok) {
           const data = await response.json();
-          if (data.nextItemCode) {
+          if (current && data.nextItemCode) {
             setFormData((prev) => ({ ...prev, itemCode: data.nextItemCode }));
           }
         }
@@ -196,6 +180,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
 
     loadCategories();
     fetchNextItemCode();
+    return () => { current = false; };
   }, [formData.companyId, itemId]);
 
   const handleInputChange = useCallback(
@@ -218,7 +203,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
   const handleSelectChange = useCallback((name: string, value: SelectChangeValue) => {
     if (name === 'companyId') {
       // Reset categoryId when company changes
-      setFormData((prev) => ({ ...prev, companyId: value as number | '', categoryId: '' }));
+      setFormData((prev) => ({ ...prev, companyId: value as number | '', categoryId: '', ...(!itemId && { itemCode: '' }) }));
       setFieldErrors((prev) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { companyId: _c, categoryId: _cat, ...rest } = prev;
@@ -236,7 +221,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
         return prev;
       });
     }
-  }, []);
+  }, [itemId]);
 
   const handleStatusChange = useCallback((status: 'Active' | 'Prospect' | 'Inactive') => {
     setFormData((prev) => ({ ...prev, status }));
@@ -271,7 +256,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
     try {
       const itemsApi = getItemsApi();
 
-      await itemsApi.v1ApiItemsPost({
+      const response = await itemsApi.v1ApiItemsPost({
         itemName: formData.itemName,
         categoryId: Number(formData.categoryId),
         companyId: Number(formData.companyId),
@@ -285,7 +270,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
         currentStock: parseFloat(formData.closingStock) || 0,
       });
 
-      setSuccessMessage('Item created successfully!');
+      setSuccessMessage(submissionMessage(response, 'Item created successfully!'));
       setTimeout(() => {
         onSuccess?.();
         navigate('/inventory');
@@ -325,7 +310,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
     try {
       const itemsApi = getItemsApi();
 
-      await itemsApi.v1ApiItemsIdPut(
+      const response = await itemsApi.v1ApiItemsIdPut(
         {
           itemCode: formData.itemCode,
           itemName: formData.itemName,
@@ -344,7 +329,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
         Number(itemId)
       );
 
-      setSuccessMessage('Item updated successfully!');
+      setSuccessMessage(submissionMessage(response, 'Item updated successfully!'));
       setTimeout(() => {
         onSuccess?.();
         navigate('/inventory');
@@ -382,9 +367,9 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
 
     try {
       const itemsApi = getItemsApi();
-      await itemsApi.v1ApiItemsIdDelete(Number(itemId));
+      const response = await itemsApi.v1ApiItemsIdDelete(Number(itemId));
 
-      setSuccessMessage('Item deleted successfully!');
+      setSuccessMessage(submissionMessage(response, 'Item deleted successfully!'));
       setTimeout(() => {
         onSuccess?.();
         navigate('/inventory');
@@ -421,7 +406,7 @@ export function useItemForm(options: UseItemFormOptions = {}): UseItemFormReturn
     isSubmitting,
     isDeleting,
     loading,
-    error,
+    error: error || companyError || '',
     successMessage,
     setError,
     setSuccessMessage,

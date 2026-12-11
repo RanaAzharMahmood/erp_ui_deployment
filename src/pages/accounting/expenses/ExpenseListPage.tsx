@@ -1,3 +1,4 @@
+import { submissionMessage } from '../../../utils/submissionMessage';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -73,7 +74,8 @@ const formatStatusLabel = (status: ExpenseStatus): string => {
 
 const ExpenseListPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const can = (verb: string) => user?.roleName.toLowerCase() === 'admin' || hasPermission(verb + '_expenses');
   const isEmployee = user?.roleName?.toLowerCase() === 'employee';
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -251,14 +253,12 @@ const ExpenseListPage: React.FC = () => {
   const handleDeleteConfirm = useCallback(async () => {
     if (deleteDialog.id) {
       try {
-        await expenseService.delete(deleteDialog.id);
-
-        // Update local state
-        const updatedExpenses = expenses.filter((e) => e.id !== deleteDialog.id);
-        setExpenses(updatedExpenses);
-        setTotalCount((prev) => prev - 1);
-
-        setSuccessMessage('Expense deleted successfully');
+        const result = await expenseService.delete(deleteDialog.id);
+        if (!result.requiresApproval) {
+          setExpenses(expenses.filter(e => e.id !== deleteDialog.id));
+          setTotalCount(prev => prev - 1);
+        }
+        setSuccessMessage(submissionMessage(result, 'Expense deleted successfully'));
       } catch (err: unknown) {
         console.error('Error deleting expense:', err);
         const errorMessage = err instanceof Error ? err.message : 'Failed to delete expense';
@@ -460,7 +460,7 @@ const ExpenseListPage: React.FC = () => {
           Export to CSV
         </Button>
 
-        <Button
+        {can('create') && <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={handleAddExpense}
@@ -471,7 +471,7 @@ const ExpenseListPage: React.FC = () => {
           }}
         >
           Add Expense
-        </Button>
+        </Button>}
       </Box>
 
       {/* Filter Popover */}
@@ -664,7 +664,7 @@ const ExpenseListPage: React.FC = () => {
                 <TableRow>
                   <TableCell colSpan={8} align="center" sx={{ py: 8 }}>
                     <Typography color="text.secondary">
-                      No expenses found. Click "Add Expense" to add one.
+                      No expenses found.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -713,7 +713,7 @@ const ExpenseListPage: React.FC = () => {
                         <Box sx={{ display: 'flex', gap: 0.5 }}>
                           {expense.status === 'draft' && (
                             <>
-                              {!isEmployee && (
+                              {!isEmployee && can('approve') && (
                                 <IconButton
                                   size="small"
                                   onClick={() => handleActionClick(expense.id, 'approve')}
@@ -723,45 +723,45 @@ const ExpenseListPage: React.FC = () => {
                                   <ApproveIcon fontSize="small" />
                                 </IconButton>
                               )}
-                              <IconButton
+                              {can('edit') && <IconButton
                                 size="small"
                                 onClick={() => handleEditExpense(expense.id)}
                                 sx={{ color: '#10B981' }}
                                 aria-label={`Edit expense ${expense.expenseNumber}`}
                               >
                                 <EditIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
+                              </IconButton>}
+                              {can('delete') && <IconButton
                                 size="small"
                                 onClick={() => handleDeleteClick(expense.id)}
                                 sx={{ color: COLORS.error }}
                                 aria-label={`Delete expense ${expense.expenseNumber}`}
                               >
                                 <DeleteIcon fontSize="small" />
-                              </IconButton>
+                              </IconButton>}
                             </>
                           )}
                           {expense.status === 'approved' && !isEmployee && (
                             <>
-                              <IconButton
+                              {can('pay') && <IconButton
                                 size="small"
                                 onClick={() => handleActionClick(expense.id, 'pay')}
                                 sx={{ color: '#4CAF50' }}
                                 aria-label={`Mark expense ${expense.expenseNumber} as paid`}
                               >
                                 <PayIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
+                              </IconButton>}
+                              {can('void') && <IconButton
                                 size="small"
                                 onClick={() => handleActionClick(expense.id, 'void')}
                                 sx={{ color: '#F44336' }}
                                 aria-label={`Void expense ${expense.expenseNumber}`}
                               >
                                 <VoidIcon fontSize="small" />
-                              </IconButton>
+                              </IconButton>}
                             </>
                           )}
-                          {expense.status === 'paid' && !isEmployee && (
+                          {expense.status === 'paid' && !isEmployee && can('void') && (
                             <IconButton
                               size="small"
                               onClick={() => handleActionClick(expense.id, 'void')}
@@ -771,7 +771,7 @@ const ExpenseListPage: React.FC = () => {
                               <VoidIcon fontSize="small" />
                             </IconButton>
                           )}
-                          {expense.status === 'void' && (
+                          {expense.status === 'void' && can('delete') && (
                             <IconButton
                               size="small"
                               onClick={() => handleDeleteClick(expense.id)}

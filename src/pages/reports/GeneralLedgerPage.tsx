@@ -1,3 +1,4 @@
+import { useCompany } from '../../contexts/CompanyContext';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Box,
@@ -31,7 +32,6 @@ import {
   getJournalEntriesApi,
   getCompaniesApi,
   JournalEntry,
-  JournalEntryLine,
 } from '../../generated/api/client';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ interface GLRow {
   voucherType: string;
   debit: number;
   credit: number;
-  balance: number;
+  balance: number | null;
 }
 
 interface FilterState {
@@ -89,7 +89,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, companies, onApply, 
       }}
     >
       {/* Company */}
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 2.5, gap: 2 }}>
+      {companies.length > 0 && <Box sx={{ display: 'flex', alignItems: 'center', mb: 2.5, gap: 2 }}>
         <Typography sx={{ width: 100, fontSize: 14, color: '#555', flexShrink: 0 }}>Company</Typography>
         <FormControl size="small" sx={{ flex: 1 }}>
           <Select
@@ -104,7 +104,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, companies, onApply, 
             ))}
           </Select>
         </FormControl>
-      </Box>
+      </Box>}
 
       {/* Date Range */}
       <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2.5, gap: 2 }}>
@@ -199,22 +199,27 @@ const FilterPanel: React.FC<FilterPanelProps> = ({ filters, companies, onApply, 
 
 function buildGLRows(entries: JournalEntry[]): GLRow[] {
   const rows: GLRow[] = [];
-  let runningBalance = 0;
+  const balanceByAccount = new Map<number, number>();
 
-  const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
 
   for (const entry of sorted) {
-    const lines: JournalEntryLine[] = entry.lines ?? [];
+    if (entry.entryType === 'memorandum') continue;
+    const lines = [...(entry.lines ?? [])].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
     for (const line of lines) {
-      runningBalance += line.debit - line.credit;
+      let balance: number | null = null;
+      if (entry.status === 'posted') {
+        balance = (balanceByAccount.get(line.accountId) ?? 0) + Number(line.debit) - Number(line.credit);
+        balanceByAccount.set(line.accountId, balance);
+      }
       rows.push({
         date: entry.date,
         account: line.accountName ?? `Account #${line.accountId}`,
         voucherNo: entry.entryNumber,
         voucherType: entry.reference ?? entry.description ?? 'Journal',
-        debit: line.debit,
-        credit: line.credit,
-        balance: runningBalance,
+        debit: Number(line.debit),
+        credit: Number(line.credit),
+        balance,
       });
     }
   }
@@ -238,16 +243,15 @@ function fmt(n: number): string {
 
 const GeneralLedgerPage: React.FC = () => {
   const { user } = useAuth();
+  const { selectedCompany } = useCompany();
   const isAdmin = user?.roleName?.toLowerCase() === 'admin';
 
   const [companies, setCompanies] = useState<Array<{ id: number; name: string }>>([]);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
-  const defaultCompanyId = user?.selectedCompanyId || '';
-
   const [activeFilters, setActiveFilters] = useState<FilterState>({
-    companyId: defaultCompanyId,
+    companyId: '',
     dateFrom: '',
     dateTo: '',
     status: 'posted',
@@ -279,28 +283,46 @@ const GeneralLedgerPage: React.FC = () => {
     load();
   }, [isAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const reportCompanyId = isAdmin ? activeFilters.companyId : selectedCompany?.id;
+
+  const reportRequest = useRef(0);
+  useEffect(() => {
+    reportRequest.current++;
+    setRows([]);
+    setHasRun(false);
+    setError(null);
+    setIsLoading(false);
+    return () => { reportRequest.current++; };
+  }, [reportCompanyId, activeFilters]);
+
   const fetchData = useCallback(async () => {
-    if (!activeFilters.companyId) return;
+    if (!reportCompanyId) return;
+    const request = ++reportRequest.current;
     setIsLoading(true);
     setError(null);
     try {
       const api = getJournalEntriesApi();
-      const res = await api.getAll({
-        companyId: activeFilters.companyId as number,
-        dateFrom: activeFilters.dateFrom || undefined,
-        dateTo: activeFilters.dateTo || undefined,
-        status: (activeFilters.status as any) || undefined,
-        includeLines: true,
-        limit: 500,
-      });
-
-      const entries = res.data?.data ?? [];
-      const glRows = buildGLRows(entries);
+      const entries: JournalEntry[] = [];
+      let offset = 0;
+      while (true) {
+        const res = await api.getAll({
+          companyId: reportCompanyId, dateFrom: activeFilters.dateFrom || undefined,
+          dateTo: activeFilters.dateTo || undefined, status: (activeFilters.status as JournalEntry['status']) || undefined,
+          isActive: true, includeLines: true, limit: 100, offset,
+        });
+        if (request !== reportRequest.current) return;
+        const batch = res.data.data;
+        entries.push(...batch);
+        offset += batch.length;
+        if (!batch.length || offset >= res.data.total) break;
+      }
+      const reference = activeFilters.reference.trim().toLowerCase();
+      const glRows = buildGLRows(entries.filter(entry => !reference || entry.reference?.toLowerCase().includes(reference)));
       setRows(glRows);
 
       const companyName =
         entries[0]?.companyName ??
-        companies.find((c) => c.id === activeFilters.companyId)?.name ??
+        (!isAdmin ? selectedCompany?.name : companies.find((c) => c.id === reportCompanyId)?.name) ??
         '';
 
       setReportMeta({
@@ -311,15 +333,15 @@ const GeneralLedgerPage: React.FC = () => {
 
       setHasRun(true);
     } catch (err: any) {
-      setError(err?.message ?? 'Failed to load data');
+      if (request === reportRequest.current) setError(err?.message ?? 'Failed to load data');
     } finally {
-      setIsLoading(false);
+      if (request === reportRequest.current) setIsLoading(false);
     }
-  }, [activeFilters, companies]);
+  }, [activeFilters, companies, isAdmin, reportCompanyId, selectedCompany]);
 
   // Export to CSV
   const handleExportCSV = () => {
-    const header = ['Date', 'Account', 'Voucher No', 'Voucher Type', 'Debit', 'Credit', 'Balance'];
+    const header = ['Date', 'Account', 'Voucher No', 'Voucher Type', 'Debit', 'Credit', 'Account movement (Dr - Cr)'];
     const csvRows = rows.map((r) =>
       [
         formatDate(r.date),
@@ -328,7 +350,7 @@ const GeneralLedgerPage: React.FC = () => {
         r.voucherType,
         r.debit.toFixed(2),
         r.credit.toFixed(2),
-        r.balance.toFixed(2),
+        r.balance?.toFixed(2) ?? '',
       ].join(',')
     );
     const csv = [header.join(','), ...csvRows].join('\n');
@@ -393,7 +415,7 @@ const GeneralLedgerPage: React.FC = () => {
             <Button
               variant="contained"
               onClick={fetchData}
-              disabled={isLoading || !activeFilters.companyId}
+              disabled={isLoading || !reportCompanyId}
               startIcon={isLoading ? <CircularProgress size={16} color="inherit" /> : undefined}
               sx={{ bgcolor: '#FF6B35', '&:hover': { bgcolor: '#E55A25' }, textTransform: 'none', borderRadius: '8px' }}
             >
@@ -507,7 +529,7 @@ const GeneralLedgerPage: React.FC = () => {
                           Credit (Total)
                         </TableCell>
                         <TableCell sx={{ fontWeight: 700, textAlign: 'right', width: 140 }}>
-                          Balance
+                          Account movement (Dr − Cr)
                         </TableCell>
                       </TableRow>
                     </TableHead>
@@ -531,11 +553,10 @@ const GeneralLedgerPage: React.FC = () => {
                               textAlign: 'right',
                               fontSize: '13px',
                               fontWeight: 600,
-                              color: row.balance >= 0 ? '#1F2937' : '#EF4444',
+                              color: row.balance === null || row.balance >= 0 ? '#1F2937' : '#EF4444',
                             }}
                           >
-                            {fmt(Math.abs(row.balance))} PKR
-                            {row.balance < 0 ? ' CR' : ''}
+                            {row.balance === null ? '—' : `${fmt(Math.abs(row.balance))} PKR${row.balance < 0 ? ' CR' : ''}`}
                           </TableCell>
                         </TableRow>
                       ))}

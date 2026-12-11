@@ -1,3 +1,4 @@
+import { useLoadCompanies } from '../../../hooks/useCompanies';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -38,7 +39,7 @@ import PageError from '../../../components/common/PageError';
 import ConfirmDialog from '../../../components/feedback/ConfirmDialog';
 import { exportToCsv } from '../../../utils/csvExport';
 import { COLORS } from '../../../constants/colors';
-import { getPurchaseInvoicesApi, getCompaniesApi } from '../../../generated/api/client';
+import { getPurchaseInvoicesApi } from '../../../generated/api/client';
 
 interface PurchaseInvoice {
   id: string;
@@ -60,6 +61,7 @@ type OrderBy = keyof PurchaseInvoice;
 
 const PurchaseInvoiceListPage: React.FC = () => {
   const navigate = useNavigate();
+  const loadCompanies = useLoadCompanies();
   const [invoices, setInvoices] = useState<PurchaseInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -234,9 +236,9 @@ const PurchaseInvoiceListPage: React.FC = () => {
   const handleDownloadPdf = useCallback(async (id: string) => {
     try {
       const purchaseInvoicesApi = getPurchaseInvoicesApi();
-      const [invoiceRes, companiesRes] = await Promise.all([
+      const [invoiceRes, companies] = await Promise.all([
         purchaseInvoicesApi.getById(Number(id)),
-        getCompaniesApi().v1ApiCompaniesGet(),
+        loadCompanies(),
       ]);
       const invoice = invoiceRes.data as unknown as {
         billNumber?: string;
@@ -254,18 +256,7 @@ const PurchaseInvoiceListPage: React.FC = () => {
           item?: { itemName?: string };
         }>;
       };
-      const companiesList = (companiesRes.data as unknown as Array<{
-        id?: number;
-        name?: string;
-        companyName?: string;
-        logoUrl?: string;
-        salesTaxRegistrationNo?: string;
-        ntnNumber?: string;
-        contactName?: string;
-        phone?: string;
-        address?: string;
-      }>) || [];
-      const company = companiesList.find((c) => c.id === invoice.companyId);
+      const company = companies.find((c) => c.id === invoice.companyId);
 
       const lines = (invoice.lines || []).map((l) => {
         const quantity = Number(l.quantity || 0);
@@ -291,7 +282,7 @@ const PurchaseInvoiceListPage: React.FC = () => {
         documentNumber: invoice.billNumber || invoice.invoiceNumber || String(id),
         date: invoice.date || '',
         company: {
-          name: company?.name || company?.companyName || 'Company',
+          name: company?.name || 'Company',
           logoUrl: company?.logoUrl,
           salesTaxNumber: company?.salesTaxRegistrationNo,
           ntnNumber: company?.ntnNumber,
@@ -310,7 +301,7 @@ const PurchaseInvoiceListPage: React.FC = () => {
       console.error('Error generating PDF:', err);
       setError('Failed to generate PDF. Please try again.');
     }
-  }, []);
+  }, [loadCompanies]);
 
   const handleFilterClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     setFilterAnchorEl(event.currentTarget);

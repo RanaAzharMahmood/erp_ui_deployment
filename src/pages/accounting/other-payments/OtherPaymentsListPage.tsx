@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Alert,
   Box,
   Table,
   TableBody,
@@ -34,6 +35,11 @@ import ConfirmDialog from '../../../components/common/ConfirmDialog';
 import { exportToCsv } from '../../../utils/csvExport';
 import { COLORS } from '../../../constants/colors';
 
+import { otherPaymentsApi } from '../../../services/api/moneyDocuments';
+import { submissionMessage } from '../../../utils/submissionMessage';
+import { useCompany } from '../../../contexts/CompanyContext';
+import { useAuth } from '../../../contexts/AuthContext';
+
 interface OtherPayment {
   id: string;
   companyId?: number;
@@ -43,7 +49,7 @@ interface OtherPayment {
   reference: string;
   contactName: string;
   totalAmount: number;
-  status: 'Submit' | 'Draft' | 'Reject';
+  status: 'draft' | 'approved' | 'paid' | 'void';
   createdAt: string;
 }
 
@@ -65,21 +71,33 @@ const OtherPaymentsListPage: React.FC = () => {
     contactName: '',
     status: '',
   });
-  const [deleteDialog, setDeleteDialog] = useState<{ open: boolean; id: string | null }>({
-    open: false,
-    id: null,
-  });
+  const [action, setAction] = useState<{ id: string; number: string; type: 'approve' | 'pay' | 'void' | 'delete' } | null>(null);
 
   // Sorting state
   const [orderBy, setOrderBy] = useState<OtherPaymentOrderBy>('date');
   const [order, setOrder] = useState<Order>('desc');
 
-  // Load payments - API not yet implemented, show empty state
+  const { selectedCompany } = useCompany();
+  const { user, hasPermission } = useAuth();
+  const can = (verb: string) => user?.roleName.toLowerCase() === 'admin' || hasPermission(verb + '_other_payments');
+  const companyId = user?.roleName.toLowerCase() === 'admin' ? undefined : selectedCompany?.id;
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   useEffect(() => {
-    // TODO: Replace with API call when backend is ready
+    let current = true;
+    setLoading(true);
+    setError('');
     setPayments([]);
-    setLoading(false);
-  }, []);
+    otherPaymentsApi.list(companyId).then(rows => {
+      if (current) setPayments(rows.map(p => ({
+        id: String(p.id), number: p.paymentNumber, companyName: p.companyName ?? '',
+        companyId: p.companyId, date: p.date.slice(0, 10), reference: p.reference ?? '',
+        contactName: p.payeeName, totalAmount: Number(p.amount), status: p.status, createdAt: p.createdAt,
+      })));
+    }).catch(err => { if (current) setError(err.message || 'Failed to load payments'); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [companyId]);
 
   // Handle sort
   const handleSort = useCallback((property: OtherPaymentOrderBy) => {
@@ -101,7 +119,9 @@ const OtherPaymentsListPage: React.FC = () => {
       const matchesReference = !filters.reference || payment.reference === filters.reference;
       const matchesContactName = !filters.contactName || payment.contactName === filters.contactName;
 
-      return matchesSearch && matchesCompany && matchesStatus && matchesReference && matchesContactName;
+      return matchesSearch && matchesCompany && matchesStatus && matchesReference && matchesContactName &&
+        (!filters.number || payment.number.includes(filters.number)) &&
+        (!filters.dateFrom || payment.date >= filters.dateFrom) && (!filters.dateTo || payment.date <= filters.dateTo);
     });
 
     // Sort the filtered payments
@@ -165,22 +185,24 @@ const OtherPaymentsListPage: React.FC = () => {
     navigate(`/account/other-payments/update/${id}`);
   }, [navigate]);
 
-  const handleDeleteClick = useCallback((id: string) => {
-    setDeleteDialog({ open: true, id });
-  }, []);
-
-  const handleDeleteConfirm = useCallback(() => {
-    if (deleteDialog.id) {
-      // TODO: Replace with API call when backend is ready
-      const updatedPayments = payments.filter((p) => p.id !== deleteDialog.id);
-      setPayments(updatedPayments);
+  const confirmAction = async () => {
+    if (!action) return;
+    setAction(null);
+    setError('');
+    try {
+      if (action.type === 'delete') {
+        const response = await otherPaymentsApi.remove(Number(action.id));
+        if (!response.requiresApproval) setPayments(rows => rows.filter(p => p.id !== action.id));
+        setNotice(submissionMessage(response, 'Payment deleted'));
+      } else {
+        const { data } = await otherPaymentsApi.transition(Number(action.id), action.type);
+        setPayments(rows => rows.map(p => p.id === action.id ? { ...p, status: data.status } : p));
+        setNotice(`Payment ${data.paymentNumber} is ${data.status}.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update payment');
     }
-    setDeleteDialog({ open: false, id: null });
-  }, [payments, deleteDialog.id]);
-
-  const handleDeleteCancel = useCallback(() => {
-    setDeleteDialog({ open: false, id: null });
-  }, []);
+  };
 
   const handleFilterClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     setFilterAnchorEl(event.currentTarget);
@@ -235,6 +257,8 @@ const OtherPaymentsListPage: React.FC = () => {
 
   return (
     <Box sx={{ p: 3 }}>
+      {error && <Alert severity="error">{error}</Alert>}
+      {notice && <Alert severity="success">{notice}</Alert>}
       {/* Toolbar */}
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, gap: 2, border: '1px solid #E0E0E0', borderRadius: '12px', bgcolor: '#FFFFFF', px: 2, height: 70 }}>
         <Button
@@ -289,7 +313,7 @@ const OtherPaymentsListPage: React.FC = () => {
           Export to CSV
         </Button>
 
-        <Button
+        {can('create') && <Button
           variant="contained"
           startIcon={<AddIcon />}
           onClick={handleAddPayment}
@@ -300,7 +324,7 @@ const OtherPaymentsListPage: React.FC = () => {
           }}
         >
           Add Payments
-        </Button>
+        </Button>}
       </Box>
 
       {/* Filter Popover */}
@@ -394,9 +418,7 @@ const OtherPaymentsListPage: React.FC = () => {
               label="Status"
             >
               <MenuItem value="">All</MenuItem>
-              <MenuItem value="Submit">Submit</MenuItem>
-              <MenuItem value="Draft">Draft</MenuItem>
-              <MenuItem value="Reject">Reject</MenuItem>
+              {['draft', 'approved', 'paid', 'void'].map(status => <MenuItem key={status} value={status}>{status}</MenuItem>)}
             </Select>
           </FormControl>
 
@@ -542,7 +564,7 @@ const OtherPaymentsListPage: React.FC = () => {
                 <TableRow>
                   <TableCell colSpan={8} align="center" sx={{ py: 8 }}>
                     <Typography color="text.secondary">
-                      No payments found. Click "Add Payments" to add one.
+                      No payments found.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -554,50 +576,37 @@ const OtherPaymentsListPage: React.FC = () => {
                     <TableCell>{payment.date}</TableCell>
                     <TableCell>{payment.reference}</TableCell>
                     <TableCell>{payment.contactName}</TableCell>
-                    <TableCell>{payment.totalAmount.toFixed(1)} PKR</TableCell>
+                    <TableCell>{payment.totalAmount.toFixed(2)} PKR</TableCell>
                     <TableCell>
                       <Chip
                         label={payment.status}
                         size="small"
-                        sx={{
-                          bgcolor: payment.status === 'Submit'
-                            ? 'rgba(16, 185, 129, 0.1)'
-                            : payment.status === 'Draft'
-                            ? 'rgba(59, 130, 246, 0.1)'
-                            : 'rgba(239, 68, 68, 0.1)',
-                          color: payment.status === 'Submit'
-                            ? '#10B981'
-                            : payment.status === 'Draft'
-                            ? '#3B82F6'
-                            : '#EF4444',
-                          fontWeight: 500,
-                          border: `1px solid ${
-                            payment.status === 'Submit'
-                              ? '#10B981'
-                              : payment.status === 'Draft'
-                              ? '#3B82F6'
-                              : '#EF4444'
-                          }`,
-                        }}
+                        color={payment.status === 'paid' ? 'success' : payment.status === 'void' ? 'error' : 'default'}
                       />
                     </TableCell>
                     <TableCell>
-                      <IconButton
+                      {payment.status === 'draft' && can('approve') &&
+                        <Button size="small" onClick={() => setAction({ ...payment, type: 'approve' })}>Approve</Button>}
+                      {payment.status === 'approved' && can('pay') &&
+                        <Button size="small" onClick={() => setAction({ ...payment, type: 'pay' })}>Mark paid</Button>}
+                      {['approved', 'paid'].includes(payment.status) && can('void') &&
+                        <Button size="small" color="error" onClick={() => setAction({ ...payment, type: 'void' })}>Void</Button>}
+                      {payment.status === 'draft' && can('edit') && <IconButton
                         size="small"
                         onClick={() => handleEditPayment(payment.id)}
                         sx={{ color: '#10B981' }}
                         aria-label={`Edit payment ${payment.number}`}
                       >
                         <EditIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
+                      </IconButton>}
+                      {['draft', 'void'].includes(payment.status) && can('delete') && <IconButton
                         size="small"
-                        onClick={() => handleDeleteClick(payment.id)}
+                        onClick={() => setAction({ ...payment, type: 'delete' })}
                         sx={{ color: COLORS.error }}
                         aria-label={`Delete payment ${payment.number}`}
                       >
                         <DeleteIcon fontSize="small" />
-                      </IconButton>
+                      </IconButton>}
                     </TableCell>
                   </TableRow>
                 ))
@@ -608,14 +617,13 @@ const OtherPaymentsListPage: React.FC = () => {
       </Box>
 
       <ConfirmDialog
-        open={deleteDialog.open}
-        title="Delete Payment"
-        message="Are you sure you want to delete this payment? This action cannot be undone."
-        confirmText="Delete"
-        cancelText="Cancel"
-        confirmColor="error"
-        onConfirm={handleDeleteConfirm}
-        onCancel={handleDeleteCancel}
+        open={Boolean(action)}
+        title={{ approve: 'Approve payment', pay: 'Mark payment paid', void: 'Void payment', delete: 'Delete payment' }[action?.type ?? 'delete']}
+        message={`Confirm this action for payment ${action?.number ?? ''}?`}
+        confirmText="Confirm" cancelText="Cancel"
+        confirmColor={action?.type === 'delete' || action?.type === 'void' ? 'error' : 'primary'}
+        onConfirm={confirmAction}
+        onCancel={() => setAction(null)}
       />
     </Box>
   );

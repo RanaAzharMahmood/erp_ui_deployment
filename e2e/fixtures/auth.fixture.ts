@@ -5,8 +5,8 @@ import { test as base, Page } from '@playwright/test'
  * These should match seeded test data in the database
  */
 export const TEST_USER = {
-  email: 'admin@example.com',
-  password: 'password123',
+  email: process.env.E2E_ADMIN_EMAIL || 'admin@example.com',
+  password: process.env.E2E_ADMIN_PASSWORD || 'password123',
   name: 'Admin User',
 }
 
@@ -36,18 +36,6 @@ export async function logout(page: Page) {
   })
   // Click logout option
   await page.getByRole('menuitem', { name: /logout/i }).click()
-}
-
-/**
- * Helper function to clear auth storage
- */
-export async function clearAuthStorage(page: Page) {
-  await page.evaluate(() => {
-    localStorage.removeItem('erp_user')
-    localStorage.removeItem('erp_permissions')
-    localStorage.removeItem('erp_companies')
-    localStorage.removeItem('erp_token_expiry')
-  })
 }
 
 /**

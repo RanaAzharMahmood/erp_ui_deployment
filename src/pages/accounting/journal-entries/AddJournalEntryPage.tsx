@@ -21,7 +21,6 @@ import {
   TableHead,
   TableRow,
 } from '@mui/material';
-import Radio from '@mui/material/Radio';
 import {
   Description as DescriptionIcon,
   Circle as CircleIcon,
@@ -262,17 +261,11 @@ const AddJournalEntryPage: React.FC = () => {
     setIsSubmitting(true);
     try {
       const api = getJournalEntriesApi();
-      const statusMap: Record<'Draft' | 'Posted' | 'Void', string> = {
-        Draft: 'draft',
-        Posted: 'posted',
-        Void: 'void',
-      };
       const payload = {
         companyId: Number(formData.companyId),
         date: formData.date,
         description: formData.memo || undefined,
         reference: formData.referenceType || undefined,
-        status: statusMap[formData.status],
         lines: lineItems.map((item) => ({
           accountId: Number(item.accountId),
           debit: parseFloat(item.debit) || 0,
@@ -534,25 +527,10 @@ const AddJournalEntryPage: React.FC = () => {
                 <Typography variant="h6" sx={{ fontWeight: 600 }}>Status</Typography>
               </Box>
               <Divider sx={{ mb: 2 }} />
-              {(['Draft', 'Posted', 'Void'] as const).map((s) => (
-                <Box
-                  key={s}
-                  sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5, cursor: 'pointer' }}
-                  onClick={() => setFormData((prev) => ({ ...prev, status: s }))}
-                >
-                  <Radio
-                    checked={formData.status === s}
-                    onChange={() => setFormData((prev) => ({ ...prev, status: s }))}
-                    size="small"
-                    sx={{
-                      color: '#D1D5DB',
-                      '&.Mui-checked': { color: '#FF6B35' },
-                      p: 0.5,
-                    }}
-                  />
-                  <Typography variant="body2">{s}</Typography>
-                </Box>
-              ))}
+              <Typography variant="body2">{formData.status}</Typography>
+              {formData.status === 'Draft' && (
+                <Typography variant="body2" color="text.secondary">Post or void saved entries from the journal list.</Typography>
+              )}
             </Card>
 
             {/* Action Buttons */}

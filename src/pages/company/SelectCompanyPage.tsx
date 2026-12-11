@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Box, Typography, Grid, Card, Avatar } from '@mui/material'
+import { Box, Typography, Grid, Card, CardActionArea, Avatar, Alert } from '@mui/material'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
 import type { Company } from '../../types/auth.types'
@@ -10,9 +11,19 @@ const SelectCompanyPage: React.FC = () => {
   const { user, companies } = useAuth()
   const { selectCompany } = useCompany()
 
-  const handleSelect = (company: Company) => {
-    selectCompany(company)
-    navigate('/dashboard')
+  const [pending, setPending] = useState<Company | null>(null)
+  const [error, setError] = useState('')
+
+  const handleSelect = async (company: Company) => {
+    setPending(company)
+    setError('')
+    try {
+      await selectCompany(company)
+      navigate('/dashboard', { replace: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to select company. Please try again.')
+      setPending(null)
+    }
   }
 
   return (
@@ -47,13 +58,13 @@ const SelectCompanyPage: React.FC = () => {
 
       {/* Company Grid */}
       <Box sx={{ maxWidth: 900, mx: 'auto', px: { xs: 2, sm: 4 }, py: { xs: 4, sm: 6 } }}>
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        {pending && <Typography role="status" sx={{ mb: 2 }}>Selecting {pending.name}…</Typography>}
         <Grid container spacing={3}>
           {companies.map((company) => (
             <Grid item xs={12} sm={6} md={4} key={company.id}>
               <Card
-                onClick={() => handleSelect(company)}
                 sx={{
-                  p: 4,
                   textAlign: 'center',
                   bgcolor: '#FFF5F0',
                   border: '1px solid #FFE0D0',
@@ -66,12 +77,15 @@ const SelectCompanyPage: React.FC = () => {
                   },
                 }}
               >
-                <Typography
-                  variant="h6"
-                  sx={{ fontWeight: 600, color: '#374151', fontSize: '1rem' }}
+                <CardActionArea
+                  disabled={!!pending}
+                  onClick={() => handleSelect(company)}
+                  sx={{ p: 4, textAlign: 'center' }}
                 >
-                  {company.name}
-                </Typography>
+                  <Typography variant="h6" sx={{ fontWeight: 600, color: '#374151', fontSize: '1rem' }}>
+                    {company.name}
+                  </Typography>
+                </CardActionArea>
               </Card>
             </Grid>
           ))}

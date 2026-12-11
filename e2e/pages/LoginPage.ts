@@ -7,7 +7,6 @@ export class LoginPage {
   readonly page: Page
   readonly emailInput: Locator
   readonly passwordInput: Locator
-  readonly rememberMeCheckbox: Locator
   readonly loginButton: Locator
   readonly errorAlert: Locator
   readonly welcomeText: Locator
@@ -16,7 +15,6 @@ export class LoginPage {
     this.page = page
     this.emailInput = page.getByRole('textbox', { name: /email/i })
     this.passwordInput = page.locator('input[type="password"]')
-    this.rememberMeCheckbox = page.getByRole('checkbox', { name: /remember me/i })
     this.loginButton = page.getByRole('button', { name: /login/i })
     this.errorAlert = page.getByRole('alert')
     this.welcomeText = page.getByText(/welcome back/i)
@@ -35,24 +33,13 @@ export class LoginPage {
     await this.passwordInput.fill(password)
   }
 
-  async checkRememberMe() {
-    await this.rememberMeCheckbox.check()
-  }
-
-  async uncheckRememberMe() {
-    await this.rememberMeCheckbox.uncheck()
-  }
-
   async clickLogin() {
     await this.loginButton.click()
   }
 
-  async login(email: string, password: string, rememberMe = false) {
+  async login(email: string, password: string) {
     await this.fillEmail(email)
     await this.fillPassword(password)
-    if (rememberMe) {
-      await this.checkRememberMe()
-    }
     await this.clickLogin()
   }
 
@@ -61,7 +48,7 @@ export class LoginPage {
     return await this.errorAlert.textContent() || ''
   }
 
-  async expectErrorMessage(message: string) {
+  async expectErrorMessage(message: string | RegExp) {
     await expect(this.errorAlert).toBeVisible()
     await expect(this.errorAlert).toContainText(message)
   }

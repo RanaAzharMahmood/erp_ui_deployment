@@ -1,3 +1,4 @@
+import { usePageAccess, type PageAccess } from './hooks/usePageAccess'
 import { lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Box, CircularProgress } from '@mui/material'
@@ -111,13 +112,15 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 const PermissionRoute: React.FC<{
   permission?: string
   adminOnly?: boolean
+  page?: PageAccess
   children: React.ReactNode
-}> = ({ permission, adminOnly, children }) => {
+}> = ({ permission, adminOnly, page, children }) => {
   const { hasPermission, user } = useAuth()
+  const access = usePageAccess()
   const isAdmin = user?.roleName?.toLowerCase() === 'admin'
 
   if (isAdmin) return <>{children}</>
-  if (adminOnly) return <Navigate to="/dashboard" replace />
+  if (adminOnly || (page && !access[page])) return <Navigate to="/dashboard" replace />
   if (permission && !hasPermission(permission)) return <Navigate to="/dashboard" replace />
 
   return <>{children}</>
@@ -171,7 +174,7 @@ function App() {
         path="/"
         element={
           <ProtectedRoute>
-            <DashboardLayout />
+            {!isAdmin && !selectedCompany ? <Navigate to="/select-company" replace /> : <DashboardLayout />}
           </ProtectedRoute>
         }
       >
@@ -389,7 +392,7 @@ function App() {
         <Route
           path="account/expense/add"
           element={
-            <PermissionRoute permission="view_expenses">
+            <PermissionRoute permission="create_expenses">
               <SuspenseRoute>
                 <AddExpensePage />
               </SuspenseRoute>
@@ -399,7 +402,7 @@ function App() {
         <Route
           path="account/expense/update/:id"
           element={
-            <PermissionRoute permission="view_expenses">
+            <PermissionRoute permission="edit_expenses">
               <SuspenseRoute>
                 <AddExpensePage />
               </SuspenseRoute>
@@ -419,7 +422,7 @@ function App() {
         <Route
           path="account/bank-deposit/add"
           element={
-            <PermissionRoute permission="view_bank_deposits">
+            <PermissionRoute adminOnly>
               <SuspenseRoute>
                 <AddBankDepositPage />
               </SuspenseRoute>
@@ -429,7 +432,7 @@ function App() {
         <Route
           path="account/bank-deposit/update/:id"
           element={
-            <PermissionRoute permission="view_bank_deposits">
+            <PermissionRoute adminOnly>
               <SuspenseRoute>
                 <AddBankDepositPage />
               </SuspenseRoute>
@@ -509,7 +512,7 @@ function App() {
         <Route
           path="account/other-payments/add"
           element={
-            <PermissionRoute permission="view_other_payments">
+            <PermissionRoute permission="create_other_payments">
               <SuspenseRoute>
                 <AddOtherPaymentsPage />
               </SuspenseRoute>
@@ -519,7 +522,7 @@ function App() {
         <Route
           path="account/other-payments/update/:id"
           element={
-            <PermissionRoute permission="view_other_payments">
+            <PermissionRoute permission="edit_other_payments">
               <SuspenseRoute>
                 <AddOtherPaymentsPage />
               </SuspenseRoute>
@@ -559,7 +562,7 @@ function App() {
         <Route
           path="account/opening-balance"
           element={
-            <PermissionRoute permission="view_journal_entries">
+            <PermissionRoute page="openingBalance">
               <SuspenseRoute>
                 <OpeningBalancePage />
               </SuspenseRoute>
@@ -569,7 +572,7 @@ function App() {
         <Route
           path="reports"
           element={
-            <PermissionRoute permission="view_journal_entries">
+            <PermissionRoute page="reports">
               <SuspenseRoute>
                 <ReportsHubPage />
               </SuspenseRoute>
@@ -579,7 +582,7 @@ function App() {
         <Route
           path="reports/trial-balance"
           element={
-            <PermissionRoute permission="view_journal_entries">
+            <PermissionRoute page="trialBalance">
               <SuspenseRoute>
                 <TrialBalancePage />
               </SuspenseRoute>
@@ -589,7 +592,7 @@ function App() {
         <Route
           path="reports/general-ledger"
           element={
-            <PermissionRoute permission="view_journal_entries">
+            <PermissionRoute page="generalLedger">
               <SuspenseRoute>
                 <GeneralLedgerPage />
               </SuspenseRoute>
@@ -599,7 +602,7 @@ function App() {
         <Route
           path="reports/viewer"
           element={
-            <PermissionRoute permission="view_journal_entries">
+            <PermissionRoute page="reportViewer">
               <SuspenseRoute>
                 <ReportViewerPage />
               </SuspenseRoute>
@@ -681,7 +684,7 @@ function App() {
         <Route
           path="approval"
           element={
-            <PermissionRoute permission="view_activity">
+            <PermissionRoute page="approval">
               <SuspenseRoute>
                 <ApprovalPage />
               </SuspenseRoute>

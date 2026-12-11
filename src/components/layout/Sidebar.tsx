@@ -1,3 +1,4 @@
+import { usePageAccess, type PageAccess } from '../../hooks/usePageAccess';
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -40,6 +41,7 @@ interface MenuItem {
   path?: string;
   permission?: string;   // required permission for non-admin users
   adminOnly?: boolean;   // only shown to admin
+  page?: PageAccess;
   children?: MenuItem[];
 }
 
@@ -73,7 +75,7 @@ const allMenuItems: MenuItem[] = [
       { text: 'Expense', icon: <CreditCardIcon />, path: '/account/expense', permission: 'view_expenses' },
       { text: 'Journal Entry', icon: <ArticleIcon />, path: '/account/journal-entry', permission: 'view_journal_entries' },
       { text: 'Chart of Account', icon: <AccountTreeIcon />, path: '/account/chart-of-account', permission: 'view_chart_of_accounts' },
-      { text: 'Opening Balance', icon: <AccountBalanceIcon />, path: '/account/opening-balance', permission: 'view_journal_entries' },
+      { text: 'Opening Balance', icon: <AccountBalanceIcon />, path: '/account/opening-balance', page: 'openingBalance' },
       { text: 'Bank Account', icon: <AccountBalanceIcon />, path: '/account/bank-account', permission: 'view_bank_accounts' },
       { text: 'Bank Deposit', icon: <AccountBalanceIcon />, path: '/account/bank-deposit', permission: 'view_bank_deposits' },
       { text: 'Other Payments', icon: <PaymentsIcon />, path: '/account/other-payments', permission: 'view_other_payments' },
@@ -84,12 +86,12 @@ const allMenuItems: MenuItem[] = [
     text: 'Reports',
     icon: <AssessmentIcon />,
     path: '/reports',
-    permission: 'view_journal_entries',
+    page: 'reports',
     children: [
-      { text: 'All Reports', icon: <AssessmentIcon />, path: '/reports' },
-      { text: 'Report Viewer', icon: <AssessmentIcon />, path: '/reports/viewer' },
-      { text: 'General Ledger', icon: <AssessmentIcon />, path: '/reports/general-ledger', permission: 'view_journal_entries' },
-      { text: 'Trial Balance', icon: <AssessmentIcon />, path: '/reports/trial-balance', permission: 'view_journal_entries' },
+      { text: 'All Reports', icon: <AssessmentIcon />, path: '/reports', page: 'reports' },
+      { text: 'Report Viewer', icon: <AssessmentIcon />, path: '/reports/viewer', page: 'reportViewer' },
+      { text: 'General Ledger', icon: <AssessmentIcon />, path: '/reports/general-ledger', page: 'generalLedger' },
+      { text: 'Trial Balance', icon: <AssessmentIcon />, path: '/reports/trial-balance', page: 'trialBalance' },
     ],
   },
   {
@@ -98,7 +100,7 @@ const allMenuItems: MenuItem[] = [
     permission: 'view_activity',
     children: [
       { text: 'Activity', icon: <HistoryIcon />, path: '/activity' },
-      { text: 'Approval', icon: <CheckCircleIcon />, path: '/approval' },
+      { text: 'Approval', icon: <CheckCircleIcon />, path: '/approval', page: 'approval' },
     ],
   },
 ];
@@ -111,15 +113,15 @@ interface SidebarProps {
 const Sidebar: React.FC<SidebarProps> = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const access = usePageAccess();
   const { user, hasPermission } = useAuth();
   const isAdmin = user?.roleName?.toLowerCase() === 'admin';
-  const isManager = user?.roleName?.toLowerCase() === 'manager';
   const [openMenus, setOpenMenus] = useState<string[]>(['Account', 'Sales', 'Purchase']);
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
 
   // Fetch pending approval count for admin/manager (only if authenticated)
   useEffect(() => {
-    if ((!isAdmin && !isManager) || !user) return;
+    if (!access.approval) return;
 
     const fetchCount = () => {
       getApprovalRequestsApi().getPendingCount()
@@ -130,11 +132,12 @@ const Sidebar: React.FC<SidebarProps> = () => {
     fetchCount();
     const interval = setInterval(fetchCount, 60000);
     return () => clearInterval(interval);
-  }, [isAdmin, isManager, user]);
+  }, [access.approval]);
 
   const isItemVisible = (item: MenuItem): boolean => {
     if (isAdmin) return true;
     if (item.adminOnly) return false;
+    if (item.page) return access[item.page];
     if (item.permission) return hasPermission(item.permission);
     return true;
   };

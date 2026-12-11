@@ -154,6 +154,7 @@ const AdminDashboard: React.FC = () => {
     {
       title: 'Pending Approvals',
       value: pendingApprovals,
+      isCount: true,
       icon: <CheckCircleOutlineIcon />,
       backgroundColor: 'rgba(255, 152, 0, 0.1)',
       iconColor: '#FF9800',
@@ -205,6 +206,7 @@ const AdminDashboard: React.FC = () => {
             <KPICard
               title={kpi.title}
               value={kpi.value}
+              isCount={kpi.isCount}
               icon={kpi.icon}
               backgroundColor={kpi.backgroundColor}
               iconColor={kpi.iconColor}

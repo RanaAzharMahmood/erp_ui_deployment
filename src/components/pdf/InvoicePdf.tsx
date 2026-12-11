@@ -147,6 +147,7 @@ export interface InvoicePdfLine {
   unitPrice: number;
   taxRatePercent: number;
   taxType?: 'inclusive' | 'exclusive';
+  amounts?: { net: number; tax: number };
 }
 
 export interface InvoicePdfData {
@@ -170,8 +171,10 @@ export interface InvoicePdfData {
   };
   lines: InvoicePdfLine[];
   /** Percentage, 0-99. The actual discount amount is derived from gross at render time. */
-  discountPercent: number;
-  paidAmount: number;
+  discountPercent?: number;
+  paidAmount?: number;
+  returnTotals?: { subtotal: number; taxAmount: number; totalAmount: number };
+  status?: string;
 }
 
 const formatPkr = (value: number): string => {
@@ -232,6 +235,7 @@ const HeaderField: React.FC<{ label: string; value?: string }> = ({ label, value
 );
 
 export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
+  const returnTotals = data.returnTotals;
   const documentLabel =
     data.variant === 'sales'
       ? 'Invoice Number'
@@ -243,16 +247,19 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
 
   // Line totals
   const lineRows = data.lines.map((line) => {
-    const { net: valueEx, tax: taxValue } = invoiceLineAmounts(line.quantity * line.unitPrice, line.taxRatePercent, line.taxType);
+    const { net: valueEx, tax: taxValue } = line.amounts ?? invoiceLineAmounts(line.quantity * line.unitPrice, line.taxRatePercent, line.taxType);
     const valueIn = valueEx + taxValue;
     return { ...line, valueEx, taxValue, valueIn };
   });
 
-  const grossAmount = lineRows.reduce((sum, l) => sum + l.valueEx, 0);
-  const taxTotal = lineRows.reduce((sum, l) => sum + l.taxValue, 0);
-  const discountAmount = (grossAmount * (data.discountPercent || 0)) / 100;
-  const totalAmount = grossAmount + taxTotal - discountAmount;
-  const balance = totalAmount - data.paidAmount;
+  const grossAmount = returnTotals?.subtotal ?? lineRows.reduce((sum, l) => sum + l.valueEx, 0);
+  const taxTotal = returnTotals?.taxAmount ?? lineRows.reduce((sum, l) => sum + l.taxValue, 0);
+  const discountAmount = returnTotals
+    ? grossAmount + taxTotal - returnTotals.totalAmount
+    : (grossAmount * (data.discountPercent || 0)) / 100;
+  const totalAmount = returnTotals?.totalAmount ?? (grossAmount + taxTotal - discountAmount);
+  const paidAmount = data.paidAmount ?? 0;
+  const balance = totalAmount - paidAmount;
 
   return (
     <Document>
@@ -271,7 +278,7 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
 
         {/* Title rule */}
         <View style={styles.titleRow}>
-          <Text style={styles.title}>INVOICE</Text>
+          <Text style={styles.title}>{returnTotals ? documentLabel.replace(' Number', '').toUpperCase() : 'INVOICE'}</Text>
           <View style={styles.titleRule} />
         </View>
 
@@ -281,6 +288,7 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
             <HeaderField label={documentLabel} value={data.documentNumber} />
             <HeaderField label="Sales Tax Number" value={data.company.salesTaxNumber} />
             <HeaderField label="NTN" value={data.company.ntnNumber} />
+            {data.status && <HeaderField label="Status" value={data.status} />}
             <HeaderField label="Date" value={formatDate(data.date)} />
           </View>
           <View style={styles.headerCol}>
@@ -298,7 +306,7 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
             <Text style={[styles.th, styles.colDesc]}>Description</Text>
             <Text style={[styles.th, styles.colUnitPrice]}>Unit Price</Text>
             <Text style={[styles.th, styles.colValueEx]}>Value-Ex Sales Tax</Text>
-            <Text style={[styles.th, styles.colTaxRate]}>Sales Tax Rate</Text>
+            <Text style={[styles.th, styles.colTaxRate]}>{returnTotals ? 'Effective Tax Rate' : 'Sales Tax Rate'}</Text>
             <Text style={[styles.th, styles.colTaxValue]}>Sales Tax Value</Text>
             <Text style={[styles.th, styles.colValueIn]}>Value-In Sales Tax</Text>
           </View>
@@ -337,18 +345,22 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
           </View>
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>
-              Discount ({data.discountPercent || 0}%):
+              {returnTotals ? 'Discount:' : `Discount (${data.discountPercent || 0}%):`}
             </Text>
             <Text style={styles.totalValue}>{formatPkr(discountAmount)}</Text>
           </View>
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Paid Amount:</Text>
-            <Text style={styles.totalValue}>{formatPkr(data.paidAmount)}</Text>
-          </View>
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Balance:</Text>
-            <Text style={styles.totalValue}>{formatPkr(balance)}</Text>
-          </View>
+          {!returnTotals && (
+            <>
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLabel}>Paid Amount:</Text>
+                <Text style={styles.totalValue}>{formatPkr(paidAmount)}</Text>
+              </View>
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLabel}>Balance:</Text>
+                <Text style={styles.totalValue}>{formatPkr(balance)}</Text>
+              </View>
+            </>
+          )}
           <View style={[styles.totalRow, styles.totalRowFinal]}>
             <Text style={[styles.totalLabel, { fontFamily: 'Helvetica-Bold', color: TEXT }]}>
               Total Amount:
@@ -361,7 +373,7 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
 
         {/* Footer disclaimer */}
         <Text style={styles.footer}>
-          This is Computer Generated Invoice does not required any signature.
+          {returnTotals ? 'Computer-generated return. No signature required.' : 'This is Computer Generated Invoice does not required any signature.'}
         </Text>
       </Page>
     </Document>

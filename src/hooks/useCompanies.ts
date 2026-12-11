@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useAuth } from '../contexts/AuthContext';
 import { getCompaniesApi } from '../generated/api/client';
 
 export interface Company {
@@ -12,7 +13,7 @@ export interface Company {
   salesTaxRegistrationNo?: string;
   contactName?: string;
   contactEmail?: string;
-  isActive: boolean;
+  isActive?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -41,7 +42,7 @@ interface CompaniesApiResponse {
 }
 
 // Helper function to map company data
-const mapToCompany = (c: ApiCompanyResponse, useDefaultActive = false): Company => ({
+const mapToCompany = (c: ApiCompanyResponse): Company => ({
   id: c.id ?? 0,
   name: c.name || c.companyName || '',
   address: c.address,
@@ -52,12 +53,26 @@ const mapToCompany = (c: ApiCompanyResponse, useDefaultActive = false): Company 
   salesTaxRegistrationNo: c.salesTaxRegistrationNo,
   contactName: c.contactName,
   contactEmail: c.contactEmail,
-  isActive: useDefaultActive ? (c.isActive ?? true) : (c.isActive ?? false),
+  isActive: c.isActive,
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
 });
 
+// The session already contains the companies assigned to an employee.
+export const useLoadCompanies = () => {
+  const { user, companies } = useAuth();
+  const role = user?.roleName?.toLowerCase();
+  return useCallback(async (activeOnly?: boolean): Promise<Company[]> => {
+    if (role !== 'admin' && role !== 'manager') return companies;
+    const response = await getCompaniesApi().v1ApiCompaniesGet(activeOnly) as CompaniesApiResponse;
+    const raw = response.data;
+    const list = Array.isArray(raw) ? raw : raw?.data || [];
+    return list.map(mapToCompany);
+  }, [role, companies]);
+};
+
 export const useCompanies = (activeOnly: boolean = true) => {
+  const fetchCompanies = useLoadCompanies();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,18 +81,7 @@ export const useCompanies = (activeOnly: boolean = true) => {
     setLoading(true);
     setError(null);
     try {
-      const companiesApi = getCompaniesApi();
-      const response = await companiesApi.v1ApiCompaniesGet(activeOnly) as CompaniesApiResponse;
-      const responseData = response?.data;
-      const data: ApiCompanyResponse[] = Array.isArray(responseData)
-        ? responseData
-        : (responseData as { data?: ApiCompanyResponse[] })?.data || [];
-
-      const mappedCompanies: Company[] = Array.isArray(data)
-        ? data.map((c: ApiCompanyResponse) => mapToCompany(c))
-        : [];
-
-      setCompanies(mappedCompanies);
+      setCompanies(await fetchCompanies(activeOnly));
     } catch (err: unknown) {
       console.error('Error loading companies:', err);
       setError('Failed to load companies');
@@ -85,7 +89,7 @@ export const useCompanies = (activeOnly: boolean = true) => {
     } finally {
       setLoading(false);
     }
-  }, [activeOnly]);
+  }, [fetchCompanies, activeOnly]);
 
   useEffect(() => {
     loadCompanies();

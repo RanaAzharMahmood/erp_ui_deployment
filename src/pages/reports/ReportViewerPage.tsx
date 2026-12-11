@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useCallback, useEffect } from 'react'
 import {
   Box,
   Typography,
@@ -27,8 +27,8 @@ import { useSearchParams } from 'react-router-dom'
 import PageHeader from '../../components/common/PageHeader'
 import { useAuth } from '../../contexts/AuthContext'
 import { useCompany } from '../../contexts/CompanyContext'
-import { useCompanies, useBankAccounts } from '../../hooks'
-import { useCustomers } from '../../hooks/useCustomers'
+import { useCompanies } from '../../hooks'
+import { getPartiesApi, getBankAccountsApi } from '../../generated/api/client'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
@@ -69,7 +69,7 @@ const REPORT_TYPES: Record<string, ReportConfig> = {
     label: 'Sales Ledger',
     endpoint: '/v1/api/reports/sales-ledger',
     params: [
-      { key: 'customerId', label: 'Customer ID', type: 'customerId' },
+      { key: 'customerId', label: 'Customer', type: 'customerId' },
       { key: 'startDate', label: 'Start Date', type: 'date' },
       { key: 'endDate', label: 'End Date', type: 'date' },
     ],
@@ -86,7 +86,7 @@ const REPORT_TYPES: Record<string, ReportConfig> = {
     label: 'Cheque Book Detail',
     endpoint: '/v1/api/reports/cheque-book-detail',
     params: [
-      { key: 'bankAccountId', label: 'Bank Account ID', type: 'bankAccountId' },
+      { key: 'bankAccountId', label: 'Bank Account', type: 'bankAccountId' },
       { key: 'startDate', label: 'Start Date', type: 'date' },
       { key: 'endDate', label: 'End Date', type: 'date' },
     ],
@@ -217,24 +217,73 @@ const ReportViewerPage: React.FC = () => {
 
   const initialType = searchParams.get('type') || ''
   const [reportType, setReportType] = useState(initialType)
-  const [companyId, setCompanyId] = useState<number | ''>(
-    isAdmin ? '' : (selectedCompany?.id || user?.selectedCompanyId || '')
+  const [adminCompanyId, setCompanyId] = useState<number | ''>('')
+  const companyId = isAdmin ? adminCompanyId : selectedCompany?.id || ''
+
+  return (
+    <ReportViewer
+      key={`${reportType}-${companyId}`}
+      reportType={reportType}
+      setReportType={setReportType}
+      companyId={companyId}
+      setCompanyId={setCompanyId}
+      isAdmin={isAdmin}
+      companies={companies}
+    />
   )
+}
+
+interface ReportViewerProps {
+  reportType: string
+  setReportType: (type: string) => void
+  companyId: number | ''
+  setCompanyId: (id: number | '') => void
+  isAdmin: boolean
+  companies: { id: number; name: string }[]
+}
+
+// Keep results, in-flight responses and party/account choices with the report and company that requested them.
+const ReportViewer = ({ reportType, setReportType, companyId, setCompanyId, isAdmin, companies }: ReportViewerProps) => {
   const [paramValues, setParamValues] = useState<Record<string, string>>({
     month: String(new Date().getMonth() + 1),
     year: String(currentYear),
   })
-  const [data, setData] = useState<Record<string, unknown> | null>(null)
+  const [result, setResult] = useState<{ url: string; data: Record<string, unknown> } | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const config = reportType ? REPORT_TYPES[reportType] : null
 
-  // Populate dropdowns for customer / bank-account parameter types. Both
-  // hooks honour the backend's auto-scoping to the selected company, so
-  // switching companies refreshes the available options automatically.
-  const { customers } = useCustomers(true)
-  const { bankAccounts } = useBankAccounts({ activeOnly: true })
+  const [options, setOptions] = useState<{ id: number; name: string }[]>([])
+  useEffect(() => {
+    let current = true
+    async function loadOptions() {
+      if (!companyId) return
+      if (reportType === 'sales-ledger') {
+        const api = getPartiesApi()
+        const customers: { id: number; name: string }[] = []
+        let offset = 0
+        while (current) {
+          const { data } = await api.v1ApiPartiesGet(true, 'Customer', companyId, { query: { offset } })
+          const parties = data?.data || []
+          for (const party of parties) {
+            if (party.id && party.partyName) customers.push({ id: party.id, name: party.partyName })
+          }
+          offset += parties.length
+          if (!parties.length || offset >= (data?.total ?? 0)) break
+        }
+        if (current) setOptions(customers)
+      } else if (reportType === 'cheque-book-detail') {
+        const { data } = await getBankAccountsApi().getAll({ companyId, isActive: true })
+        if (current) setOptions(data.data.map((b) => ({ id: b.id, name: b.accountName })))
+      }
+    }
+
+    loadOptions().catch(() => {
+      if (current) setError(reportType === 'sales-ledger' ? 'Failed to load customers.' : 'Failed to load bank accounts.')
+    })
+    return () => { current = false }
+  }, [reportType, companyId])
 
   const setParam = (key: string, value: string) => {
     setParamValues((prev) => ({ ...prev, [key]: value }))
@@ -243,21 +292,22 @@ const ReportViewerPage: React.FC = () => {
   const buildUrl = useCallback((format?: string) => {
     if (!config) return ''
     const params = new URLSearchParams()
-    const cid = companyId || selectedCompany?.id || user?.selectedCompanyId
-    if (cid) params.set('companyId', String(cid))
+    if (companyId) params.set('companyId', String(companyId))
     config.params.forEach((p) => {
       const val = paramValues[p.key]
       if (val) params.set(p.key, val)
     })
     if (format) params.set('format', format)
     return `${API_BASE}${config.endpoint}?${params.toString()}`
-  }, [config, companyId, selectedCompany, user, paramValues])
+  }, [config, companyId, paramValues])
+
+  const data = result?.url === buildUrl() ? result.data : null
 
   const handleGenerate = useCallback(async () => {
     if (!config) return
     setIsLoading(true)
     setError(null)
-    setData(null)
+    setResult(null)
 
     try {
       const url = buildUrl()
@@ -271,7 +321,7 @@ const ReportViewerPage: React.FC = () => {
         throw new Error(err.message || 'Failed to generate report')
       }
       const json = await res.json()
-      setData(json.data)
+      setResult({ url, data: json.data })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to generate report')
     } finally {
@@ -302,7 +352,7 @@ const ReportViewerPage: React.FC = () => {
       .catch(() => setError('Download failed. Please try again.'))
   }, [buildUrl, reportType])
 
-  const canGenerate = !!reportType && !!(companyId || selectedCompany?.id || user?.selectedCompanyId)
+  const canGenerate = !!companyId && !!config && config.params.every((p) => !!paramValues[p.key])
 
   return (
     <Box sx={{ p: 3, maxWidth: 1200, mx: 'auto' }}>
@@ -319,7 +369,7 @@ const ReportViewerPage: React.FC = () => {
             <Select
               value={reportType}
               displayEmpty
-              onChange={(e) => { setReportType(e.target.value); setData(null); }}
+              onChange={(e) => setReportType(e.target.value)}
             >
               <MenuItem value="">-- Select Report Type --</MenuItem>
               {Object.entries(REPORT_TYPES).map(([key, cfg]) => (
@@ -386,7 +436,7 @@ const ReportViewerPage: React.FC = () => {
                     />
                   )
                 }
-                if (p.type === 'customerId') {
+                if (p.type === 'customerId' || p.type === 'bankAccountId') {
                   return (
                     <FormControl key={p.key} size="small" sx={{ minWidth: 220 }}>
                       <Select
@@ -395,28 +445,8 @@ const ReportViewerPage: React.FC = () => {
                         displayEmpty
                       >
                         <MenuItem value="">-- {p.label} --</MenuItem>
-                        {customers.map((c) => (
-                          <MenuItem key={c.id} value={String(c.id)}>
-                            {c.name}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  )
-                }
-                if (p.type === 'bankAccountId') {
-                  return (
-                    <FormControl key={p.key} size="small" sx={{ minWidth: 220 }}>
-                      <Select
-                        value={paramValues[p.key] || ''}
-                        onChange={(e) => setParam(p.key, String(e.target.value))}
-                        displayEmpty
-                      >
-                        <MenuItem value="">-- {p.label} --</MenuItem>
-                        {bankAccounts.map((b) => (
-                          <MenuItem key={b.id} value={String(b.id)}>
-                            {b.accountName}
-                          </MenuItem>
+                        {options.map((option) => (
+                          <MenuItem key={option.id} value={String(option.id)}>{option.name}</MenuItem>
                         ))}
                       </Select>
                     </FormControl>

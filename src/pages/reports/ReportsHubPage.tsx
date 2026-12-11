@@ -1,3 +1,4 @@
+import { usePageAccess } from '../../hooks/usePageAccess';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -55,24 +56,25 @@ const ALL_CATEGORIES: ReportCategory[] = [
   },
 ];
 
-const ACCOUNTING_REPORTS: ReportItem[] = [
-  { label: 'General Ledger', path: '/reports/general-ledger' },
-  { label: 'Trial Balance', path: '/reports/trial-balance' },
+const ACCOUNTING_REPORTS: (ReportItem & { page: 'generalLedger' | 'trialBalance' })[] = [
+  { label: 'General Ledger', path: '/reports/general-ledger', page: 'generalLedger' },
+  { label: 'Trial Balance', path: '/reports/trial-balance', page: 'trialBalance' },
 ];
 
 const ReportsHubPage: React.FC = () => {
   const navigate = useNavigate();
+  const access = usePageAccess();
   const [search, setSearch] = useState('');
 
   const query = search.toLowerCase();
 
-  const filteredCategories = ALL_CATEGORIES.map((cat) => ({
+  const filteredCategories = (access.reportViewer ? ALL_CATEGORIES : []).map((cat) => ({
     ...cat,
     items: cat.items.filter((item) => item.label.toLowerCase().includes(query)),
   })).filter((cat) => cat.title.toLowerCase().includes(query) || cat.items.length > 0);
 
   const filteredAccounting = ACCOUNTING_REPORTS.filter((r) =>
-    r.label.toLowerCase().includes(query)
+    access[r.page] && r.label.toLowerCase().includes(query)
   );
 
   const handleNavigate = (item: ReportItem) => {

@@ -19,6 +19,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<{ success: boolean; message: string; user?: AuthUser }>
   logout: () => Promise<void>
   refreshToken: () => Promise<boolean>
+  refreshCurrentUser: () => Promise<void>
   hasPermission: (permission: string) => boolean
 }
 
@@ -208,6 +209,15 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     clearAuthData()
   }, [clearAuthData])
 
+  const refreshCurrentUser = useCallback(async () => {
+    const response = await authService.getCurrentUser()
+    if (!response.success || !response.data) {
+      throw new Error(response.message || 'Failed to refresh company permissions.')
+    }
+    const { user, permissions, companies } = response.data
+    saveAuthData(user, permissions, companies)
+  }, [saveAuthData])
+
   const hasPermission = useCallback(
     (permission: string): boolean => {
       return permissions.includes(permission)
@@ -223,30 +233,22 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
       if (storedUser) {
         try {
-          const response = await authService.getCurrentUser()
+          await refreshCurrentUser()
 
-          if (response.success && response.data) {
-            const { user: userData, permissions: userPermissions, companies: userCompanies } = response.data
-            saveAuthData(userData, userPermissions, userCompanies)
-
-            // Check if we need to schedule refresh based on stored expiry
-            const storedExpiry = localStorage.getItem(TOKEN_EXPIRY_KEY)
-            if (storedExpiry) {
-              const expiryTime = parseInt(storedExpiry, 10)
-              const remainingMs = expiryTime - Date.now()
-              if (remainingMs > 0) {
-                scheduleTokenRefresh(remainingMs)
-              } else {
-                // Token might be expired, try to refresh
-                const refreshed = await refreshToken()
-                if (!refreshed) {
-                  clearAuthData()
-                }
+          // Check if we need to schedule refresh based on stored expiry
+          const storedExpiry = localStorage.getItem(TOKEN_EXPIRY_KEY)
+          if (storedExpiry) {
+            const expiryTime = parseInt(storedExpiry, 10)
+            const remainingMs = expiryTime - Date.now()
+            if (remainingMs > 0) {
+              scheduleTokenRefresh(remainingMs)
+            } else {
+              // Token might be expired, try to refresh
+              const refreshed = await refreshToken()
+              if (!refreshed) {
+                clearAuthData()
               }
             }
-          } else {
-            // Session is invalid, clear stored data
-            clearAuthData()
           }
         } catch {
           // API error, clear stored data
@@ -279,6 +281,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         login,
         logout,
         refreshToken,
+        refreshCurrentUser,
         hasPermission,
       }}
     >

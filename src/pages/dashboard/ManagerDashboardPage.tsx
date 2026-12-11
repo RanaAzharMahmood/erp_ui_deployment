@@ -1,3 +1,4 @@
+import { usePageAccess } from '../../hooks/usePageAccess'
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -41,16 +42,17 @@ const REQUEST_COLORS = ['#EF4444', '#F59E0B', '#10B981', '#3B82F6']
 
 const ManagerDashboardPage: React.FC = () => {
   const navigate = useNavigate()
+  const { approval } = usePageAccess()
   const { selectedCompany } = useCompany()
   const { data, isLoading, error, refresh } = useManagerDashboardData()
   const [pendingRequests, setPendingRequests] = useState<ApprovalRequest[]>([])
 
   useEffect(() => {
-    if (!selectedCompany) return;
+    if (!selectedCompany || !approval) return;
     getApprovalRequestsApi().getAll({ status: 'pending', limit: 5 })
       .then((res) => setPendingRequests(res.data?.data || []))
       .catch(() => { /* silently ignore */ })
-  }, [selectedCompany])
+  }, [selectedCompany, approval])
 
   if (isLoading) {
     return <DashboardSkeleton />
@@ -202,8 +204,7 @@ const ManagerDashboardPage: React.FC = () => {
 
       {/* Two-column: User Requests + Overdue Invoices */}
       <Grid container spacing={{ xs: 1.5, sm: 2, md: 3 }} sx={{ mb: 3 }}>
-        {/* User Requests - placeholder */}
-        <Grid item xs={12} md={4}>
+        {approval && <Grid item xs={12} md={4}>
           <Card
             sx={{
               height: 360,
@@ -266,10 +267,10 @@ const ManagerDashboardPage: React.FC = () => {
               )}
             </Box>
           </Card>
-        </Grid>
+        </Grid>}
 
         {/* Overdue Invoices */}
-        <Grid item xs={12} md={8}>
+        <Grid item xs={12} md={approval ? 8 : 12}>
           <Card
             sx={{
               height: 360,

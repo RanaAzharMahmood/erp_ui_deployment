@@ -1,3 +1,4 @@
+import { useCompany } from '../../../contexts/CompanyContext';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Box,
@@ -51,13 +52,13 @@ const ACCOUNT_TYPE_ORDER = ['asset', 'liability', 'equity', 'revenue', 'cost_of_
 
 const OpeningBalancePage: React.FC = () => {
   const { user } = useAuth();
+  const { selectedCompany } = useCompany();
   const isAdmin = user?.roleName?.toLowerCase() === 'admin';
 
   // For non-admin, use their selectedCompanyId directly
   // For admin, show a company selector
-  const [selectedCompanyId, setSelectedCompanyId] = useState<number | ''>(
-    !isAdmin && user?.selectedCompanyId ? user.selectedCompanyId : ''
-  );
+  const [adminCompanyId, setSelectedCompanyId] = useState<number | ''>('');
+  const selectedCompanyId = isAdmin ? adminCompanyId : selectedCompany?.id || '';
   const [companies, setCompanies] = useState<Array<{ id: number; name: string }>>([]);
 
   const [accounts, setAccounts] = useState<ChartOfAccount[]>([]);

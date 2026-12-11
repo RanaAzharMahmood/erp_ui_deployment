@@ -1,3 +1,5 @@
+import { returnPdfAmounts } from '../../../utils/returnLines';
+import { useLoadCompanies } from '../../../hooks/useCompanies';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -37,7 +39,7 @@ import PageError from '../../../components/common/PageError';
 import ConfirmDialog from '../../../components/feedback/ConfirmDialog';
 import { exportToCsv } from '../../../utils/csvExport';
 import { COLORS } from '../../../constants/colors';
-import { getSalesReturnsApi, getCompaniesApi } from '../../../generated/api/client';
+import { getSalesReturnsApi } from '../../../generated/api/client';
 
 interface SalesReturn {
   id: string;
@@ -57,6 +59,7 @@ type OrderBy = keyof SalesReturn;
 
 const SalesReturnListPage: React.FC = () => {
   const navigate = useNavigate();
+  const loadCompanies = useLoadCompanies();
   const [returns, setReturns] = useState<SalesReturn[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -184,62 +187,19 @@ const SalesReturnListPage: React.FC = () => {
   const handleDownloadPdf = useCallback(async (id: string) => {
     try {
       const salesReturnsApi = getSalesReturnsApi();
-      const [returnRes, companiesRes] = await Promise.all([
+      const [returnRes, companies] = await Promise.all([
         salesReturnsApi.getById(Number(id)),
-        getCompaniesApi().v1ApiCompaniesGet(),
+        loadCompanies(),
       ]);
-      const ret = returnRes.data as unknown as {
-        returnNumber?: string;
-        date?: string;
-        companyId?: number;
-        customer?: { partyName?: string };
-        discountAmount?: number;
-        paidAmount?: number;
-        lines?: Array<{
-          quantity?: number;
-          unitPrice?: number;
-          taxAmount?: number;
-          item?: { itemName?: string };
-        }>;
-      };
-      const companiesList = (companiesRes.data as unknown as Array<{
-        id?: number;
-        name?: string;
-        companyName?: string;
-        logoUrl?: string;
-        salesTaxRegistrationNo?: string;
-        ntnNumber?: string;
-        contactName?: string;
-        phone?: string;
-        address?: string;
-      }>) || [];
-      const company = companiesList.find((c) => c.id === ret.companyId);
-
-      const lines = (ret.lines || []).map((l) => {
-        const quantity = Number(l.quantity || 0);
-        const unitPrice = Number(l.unitPrice || 0);
-        const valueEx = quantity * unitPrice;
-        const taxAmount = Number(l.taxAmount || 0);
-        const taxRatePercent = valueEx > 0 ? Math.round((taxAmount / valueEx) * 100) : 0;
-        return {
-          quantity,
-          description: l.item?.itemName || '',
-          unitPrice,
-          taxRatePercent,
-        };
-      });
-
-      const grossTotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
-      const storedDiscount = Number(ret.discountAmount || 0);
-      const discountPercent = grossTotal > 0 ? Math.round((storedDiscount / grossTotal) * 100) : 0;
-
+      const ret = returnRes.data;
+      const company = companies.find(c => c.id === ret.companyId);
       const { downloadInvoicePdf } = await import('../../../components/pdf/downloadInvoicePdf');
       await downloadInvoicePdf({
         variant: 'sales-return',
         documentNumber: ret.returnNumber || String(id),
         date: ret.date || '',
         company: {
-          name: company?.name || company?.companyName || 'Company',
+          name: company?.name || 'Company',
           logoUrl: company?.logoUrl,
           salesTaxNumber: company?.salesTaxRegistrationNo,
           ntnNumber: company?.ntnNumber,
@@ -248,17 +208,16 @@ const SalesReturnListPage: React.FC = () => {
           address: company?.address,
         },
         party: {
-          name: ret.customer?.partyName || 'Customer',
+          name: ret.customerName || 'Customer',
         },
-        lines,
-        discountPercent,
-        paidAmount: Number(ret.paidAmount || 0),
+        ...returnPdfAmounts(ret),
+        status: ret.status,
       });
     } catch (err) {
       console.error('Error generating PDF:', err);
       setError('Failed to generate PDF. Please try again.');
     }
-  }, []);
+  }, [loadCompanies]);
 
   const handleDeleteConfirm = useCallback(async () => {
     if (deleteDialog.id) {

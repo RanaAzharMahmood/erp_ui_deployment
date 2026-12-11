@@ -260,7 +260,6 @@ export interface SalesReturnFormData {
   accountNumber: string;
   remarks: string;
   status: ReturnStatus;
-  refundAmount: number;
 }
 
 export interface PurchaseReturnFormData {
@@ -274,7 +273,6 @@ export interface PurchaseReturnFormData {
   accountNumber: string;
   remarks: string;
   status: ReturnStatus;
-  refundAmount: number;
 }
 
 // =============================================================================

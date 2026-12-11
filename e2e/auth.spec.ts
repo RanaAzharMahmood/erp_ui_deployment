@@ -1,14 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { LoginPage } from './pages/LoginPage'
-import { TEST_USER, INVALID_USER, clearAuthStorage } from './fixtures/auth.fixture'
+import { TEST_USER, INVALID_USER } from './fixtures/auth.fixture'
 
 test.describe('Authentication - Login Flow', () => {
   let loginPage: LoginPage
 
   test.beforeEach(async ({ page }) => {
     loginPage = new LoginPage(page)
-    // Clear any existing auth data before each test
-    await clearAuthStorage(page)
     await loginPage.goto()
   })
 
@@ -16,7 +14,6 @@ test.describe('Authentication - Login Flow', () => {
     await expect(loginPage.welcomeText).toBeVisible()
     await expect(loginPage.emailInput).toBeVisible()
     await expect(loginPage.passwordInput).toBeVisible()
-    await expect(loginPage.rememberMeCheckbox).toBeVisible()
     await expect(loginPage.loginButton).toBeVisible()
     await expect(loginPage.loginButton).toBeEnabled()
   })
@@ -62,19 +59,22 @@ test.describe('Authentication - Login Flow', () => {
     await loginPage.expectErrorMessage(/fill in all fields/i)
   })
 
-  test('should show loading state while submitting', async ({ page: _page }) => {
+  test('should disable sign-in while the request is pending', async ({ page }) => {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/auth/login', async route => {
+      await pending
+      await route.fulfill({ status: 401, json: { success: false, message: 'Invalid credentials' } })
+    })
     await loginPage.fillEmail(TEST_USER.email)
     await loginPage.fillPassword(TEST_USER.password)
-
-    // Click login and check for loading state immediately
-    const loginPromise = loginPage.clickLogin()
-
-    // Button should show loading text briefly
-    await expect(loginPage.loginButton).toContainText(/signing in/i).catch(() => {
-      // Loading state might be too fast to catch, that's OK
-    })
-
-    await loginPromise
+    await loginPage.clickLogin()
+    try {
+      await expect(page.getByRole('button', { name: /signing in/i })).toBeDisabled()
+    } finally {
+      release()
+    }
+    await loginPage.expectErrorMessage(/invalid/i)
   })
 
   test('should clear error when user starts typing', async () => {
@@ -95,7 +95,6 @@ test.describe('Authentication - Logout Flow', () => {
   test.beforeEach(async ({ page }) => {
     // Login first
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()
@@ -128,7 +127,6 @@ test.describe('Authentication - Logout Flow', () => {
 
 test.describe('Authentication - Protected Routes', () => {
   test('should redirect to login when accessing protected route without auth', async ({ page }) => {
-    await clearAuthStorage(page)
 
     // Try to access dashboard directly
     await page.goto('/dashboard')
@@ -138,14 +136,13 @@ test.describe('Authentication - Protected Routes', () => {
   })
 
   test('should redirect to login when accessing any protected route', async ({ page }) => {
-    await clearAuthStorage(page)
 
     const protectedRoutes = [
       '/dashboard',
       '/companies',
       '/users',
-      '/customer',
-      '/vendor',
+      '/party',
+      '/purchase/invoice',
       '/inventory',
     ]
 
@@ -158,7 +155,6 @@ test.describe('Authentication - Protected Routes', () => {
   test('should redirect authenticated user from login to dashboard', async ({ page }) => {
     // Login first
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()
@@ -175,7 +171,6 @@ test.describe('Authentication - Session Persistence', () => {
   test('should persist session after page refresh', async ({ page }) => {
     // Login
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()
@@ -189,7 +184,6 @@ test.describe('Authentication - Session Persistence', () => {
 
   test('should store user info in localStorage after login', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()
@@ -207,7 +201,6 @@ test.describe('Authentication - Session Persistence', () => {
   test('should restore session from storage on page load', async ({ page }) => {
     // Login first
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()
@@ -218,7 +211,8 @@ test.describe('Authentication - Session Persistence', () => {
 
     // Should still be authenticated (assuming session is still valid)
     // Note: This depends on the backend session still being valid
-    await expect(newPage).toHaveURL(/\/(dashboard|login)/)
+    await expect(newPage.locator('.MuiAvatar-root')).toBeVisible()
+    await expect(newPage).toHaveURL(/\/dashboard$/)
 
     await newPage.close()
   })
@@ -227,7 +221,6 @@ test.describe('Authentication - Session Persistence', () => {
 test.describe('Authentication - Error Handling', () => {
   test('should handle network error gracefully', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
 
     // Intercept and abort the login request to simulate network failure
@@ -241,7 +234,6 @@ test.describe('Authentication - Error Handling', () => {
 
   test('should handle server error response', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
 
     // Intercept and return 500 error
@@ -262,7 +254,6 @@ test.describe('Authentication - Error Handling', () => {
 
   test('should handle 401 unauthorized response', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
 
     // Intercept and return 401 error
@@ -283,26 +274,15 @@ test.describe('Authentication - Error Handling', () => {
 })
 
 test.describe('Authentication - UI Elements', () => {
-  test('should toggle remember me checkbox', async ({ page }) => {
+  test('should mask passwords and support password managers', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
-
-    // Initially should be unchecked
-    await expect(loginPage.rememberMeCheckbox).not.toBeChecked()
-
-    // Check it
-    await loginPage.checkRememberMe()
-    await expect(loginPage.rememberMeCheckbox).toBeChecked()
-
-    // Uncheck it
-    await loginPage.uncheckRememberMe()
-    await expect(loginPage.rememberMeCheckbox).not.toBeChecked()
+    await expect(loginPage.passwordInput).toHaveAttribute('type', 'password')
+    await expect(loginPage.passwordInput).toHaveAttribute('autocomplete', 'current-password')
   })
 
   test('should have proper form accessibility attributes', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
 
     // Check email input
@@ -314,7 +294,6 @@ test.describe('Authentication - UI Elements', () => {
 
   test('should display user avatar initial after login', async ({ page }) => {
     const loginPage = new LoginPage(page)
-    await clearAuthStorage(page)
     await loginPage.goto()
     await loginPage.login(TEST_USER.email, TEST_USER.password)
     await loginPage.waitForRedirectToDashboard()

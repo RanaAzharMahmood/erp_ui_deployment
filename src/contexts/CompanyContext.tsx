@@ -5,7 +5,7 @@ import { authService } from '../services/api/authService'
 
 interface CompanyContextType {
   selectedCompany: Company | null
-  selectCompany: (company: Company) => void
+  selectCompany: (company: Company) => Promise<void>
   clearCompany: () => void
 }
 
@@ -22,7 +22,7 @@ export const useCompany = () => {
 }
 
 export const CompanyProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { companies, user } = useAuth()
+  const { companies, user, refreshCurrentUser } = useAuth()
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY)
@@ -45,7 +45,7 @@ export const CompanyProvider: React.FC<{ children: ReactNode }> = ({ children })
 
   // Validate stored company is still in user's companies list
   useEffect(() => {
-    if (selectedCompany && companies.length > 0) {
+    if (selectedCompany) {
       const stillValid = companies.some((c) => c.id === selectedCompany.id)
       if (!stillValid) {
         setSelectedCompany(null)
@@ -54,14 +54,12 @@ export const CompanyProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
   }, [companies, selectedCompany])
 
-  const selectCompany = useCallback((company: Company) => {
+  const selectCompany = useCallback(async (company: Company) => {
+    await authService.selectCompany(company.id)
+    await refreshCurrentUser()
     setSelectedCompany(company)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(company))
-    // Persist to backend (fire-and-forget — UI is already responsive)
-    authService.selectCompany(company.id).catch(() => {
-      // Silently ignore API errors — localStorage is the fallback
-    })
-  }, [])
+  }, [refreshCurrentUser])
 
   const clearCompany = useCallback(() => {
     setSelectedCompany(null)

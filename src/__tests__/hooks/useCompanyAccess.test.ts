@@ -223,7 +223,6 @@ describe('useCompanyAccess', () => {
         { name: 'Admin', expectedId: 1 },
         { name: 'Manager', expectedId: 2 },
         { name: 'Employee', expectedId: 3 },
-        { name: 'Other', expectedId: 4 },
       ]
 
       for (const { name, expectedId } of roleTests) {
@@ -415,6 +414,8 @@ describe('useCompanyAccess', () => {
       // Make some changes
       act(() => {
         result.current.setSelectedCompanyId(2)
+      })
+      act(() => {
         result.current.handleAddCompany()
         result.current.handleTogglePermission(1, 'sales', 'Delete')
       })

@@ -8,6 +8,7 @@ import { COLORS } from '../../constants/colors';
 interface KPICardProps {
   title: string;
   value: number;
+  isCount?: boolean;
   icon: React.ReactNode;
   backgroundColor: string;
   iconColor: string;
@@ -20,6 +21,7 @@ interface KPICardProps {
 const KPICard: React.FC<KPICardProps> = ({
   title,
   value,
+  isCount,
   icon,
   backgroundColor,
   iconColor,
@@ -42,6 +44,7 @@ const KPICard: React.FC<KPICardProps> = ({
   };
 
   const formatValue = (val: number): string => {
+    if (isCount) return val.toLocaleString();
     if (isMobile || isTablet) {
       return formatCompactNumber(val);
     }
