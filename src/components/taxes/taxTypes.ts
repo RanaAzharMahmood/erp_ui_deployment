@@ -1,4 +1,6 @@
 export interface TaxFormData {
+  companyId: string;
+  companyName?: string;
   taxId: string;
   taxName: string;
   taxPercentage: string;
@@ -21,6 +23,7 @@ export interface TaxRecord {
 }
 
 export const INITIAL_TAX_FORM_DATA: TaxFormData = {
+  companyId: '',
   taxId: '',
   taxName: '',
   taxPercentage: '',

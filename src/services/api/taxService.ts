@@ -27,7 +27,8 @@ export interface CreateTaxData {
   rate: number;
   type: TaxType;
   description?: string;
-  companyId?: number;
+  companyId: number;
+  isActive?: boolean;
 }
 
 export interface UpdateTaxData extends Partial<CreateTaxData> {

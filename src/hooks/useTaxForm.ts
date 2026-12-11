@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TaxFormData, INITIAL_TAX_FORM_DATA } from '../components/taxes/taxTypes';
 import { getTaxesApi, CreateTaxRequest, UpdateTaxRequest, Tax } from '../generated/api/client';
+import { useAuth } from '../contexts/AuthContext';
+import { useCompany } from '../contexts/CompanyContext';
 
 interface UseTaxFormOptions {
   mode: 'add' | 'update';
@@ -38,6 +40,8 @@ interface UseTaxFormReturn {
 
 // Helper function to convert API Tax to TaxFormData
 const apiTaxToFormData = (tax: Tax): TaxFormData => ({
+  companyId: tax.companyId ? String(tax.companyId) : '',
+  companyName: tax.companyId ? (tax.companyName || String(tax.companyId)) : undefined,
   taxId: tax.code || '',
   taxName: tax.name || '',
   taxPercentage: String(tax.rate || ''),
@@ -48,7 +52,13 @@ const apiTaxToFormData = (tax: Tax): TaxFormData => ({
 
 export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn => {
   const navigate = useNavigate();
-  const [formData, setFormData] = useState<TaxFormData>(INITIAL_TAX_FORM_DATA);
+  const [draft, setFormData] = useState<TaxFormData>(INITIAL_TAX_FORM_DATA);
+  const { user, companies } = useAuth();
+  const { selectedCompany } = useCompany();
+  const currentCompany = selectedCompany ?? companies.find(c => c.id === user?.selectedCompanyId);
+  const formData = !draft.companyId && user?.roleName?.toLowerCase() !== 'admin' && currentCompany
+    ? { ...draft, companyId: String(currentCompany.id), companyName: currentCompany.name }
+    : draft;
   const [fieldErrors, setFieldErrors] = useState<TaxFieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -112,6 +122,8 @@ export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn
   const validateForm = useCallback((): boolean => {
     const errors: TaxFieldErrors = {};
 
+    if (!formData.companyId) errors.companyId = 'Select a company for this tax';
+
     if (!formData.taxId.trim()) {
       errors.taxId = 'Tax ID is required';
     }
@@ -127,7 +139,7 @@ export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [formData.taxId, formData.taxPercentage]);
+  }, [formData.companyId, formData.taxId, formData.taxPercentage]);
 
   const handleSubmit = useCallback(async () => {
     if (!validateForm()) {
@@ -142,6 +154,8 @@ export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn
 
       if (mode === 'add') {
         const createData: CreateTaxRequest = {
+          companyId: Number(formData.companyId),
+          isActive: formData.status !== 'Inactive',
           name: formData.taxName || formData.taxId,
           code: formData.taxId,
           rate: parseFloat(formData.taxPercentage),
@@ -153,6 +167,7 @@ export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn
         setSuccessMessage('Tax created successfully!');
       } else {
         const updateData: UpdateTaxRequest = {
+          companyId: draft.companyName ? undefined : Number(formData.companyId),
           name: formData.taxName || formData.taxId,
           code: formData.taxId,
           rate: parseFloat(formData.taxPercentage),
@@ -178,7 +193,7 @@ export const useTaxForm = ({ mode, taxId }: UseTaxFormOptions): UseTaxFormReturn
     } finally {
       setIsSubmitting(false);
     }
-  }, [formData, mode, taxId, navigate, validateForm]);
+  }, [formData, draft.companyName, mode, taxId, navigate, validateForm]);
 
   const handleDelete = useCallback(async () => {
     setIsDeleting(true);

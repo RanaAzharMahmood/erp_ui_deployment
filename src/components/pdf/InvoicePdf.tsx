@@ -1,3 +1,4 @@
+import { invoiceLineAmounts } from '../../utils/invoiceLineAmounts';
 import React from 'react';
 import {
   Document,
@@ -145,6 +146,7 @@ export interface InvoicePdfLine {
   description: string;
   unitPrice: number;
   taxRatePercent: number;
+  taxType?: 'inclusive' | 'exclusive';
 }
 
 export interface InvoicePdfData {
@@ -241,8 +243,7 @@ export const InvoicePdf: React.FC<{ data: InvoicePdfData }> = ({ data }) => {
 
   // Line totals
   const lineRows = data.lines.map((line) => {
-    const valueEx = line.quantity * line.unitPrice;
-    const taxValue = (valueEx * line.taxRatePercent) / 100;
+    const { net: valueEx, tax: taxValue } = invoiceLineAmounts(line.quantity * line.unitPrice, line.taxRatePercent, line.taxType);
     const valueIn = valueEx + taxValue;
     return { ...line, valueEx, taxValue, valueIn };
   });

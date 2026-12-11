@@ -98,7 +98,8 @@ export interface CreateTaxRequest {
   rate: number;
   type: TaxType;
   description?: string;
-  companyId?: number;
+  companyId: number;
+  isActive?: boolean;
 }
 
 export interface UpdateTaxRequest {

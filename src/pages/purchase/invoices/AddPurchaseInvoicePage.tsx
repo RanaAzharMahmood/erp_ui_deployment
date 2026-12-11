@@ -37,11 +37,13 @@ import PageHeader from '../../../components/common/PageHeader';
 import FormSection from '../../../components/common/FormSection';
 import InvoiceFormSkeleton from '../../../components/common/InvoiceFormSkeleton';
 import { useCompanies } from '../../../hooks';
+import { useTaxes } from '../../../hooks/useTaxes';
 import { useCompany } from '../../../contexts/CompanyContext';
 import { useAuth } from '../../../contexts/AuthContext';
+import { invoiceLineAmounts } from '../../../utils/invoiceLineAmounts';
+import { ApiError } from '../../../utils/apiError';
 import {
   getPartiesApi,
-  getTaxesApi,
   getItemsApi,
   getPurchaseInvoicesApi,
 } from '../../../generated/api/client';
@@ -50,7 +52,6 @@ import type {
   PurchaseInvoiceFormData,
   CompanyOption,
   VendorOption,
-  TaxOption,
   ItemOption,
   InvoiceStatus,
   SelectChangeValue,
@@ -84,11 +85,16 @@ const AddPurchaseInvoicePage: React.FC = () => {
     discount: 0,
     stockConfirmed: false,
   });
+  useEffect(() => {
+    if (!isEditMode && !isAdmin && selectedCompany && formData.companyId !== selectedCompany.id) {
+      setFormData(prev => ({ ...prev, companyId: selectedCompany.id, taxId: '' }));
+    }
+  }, [isEditMode, isAdmin, selectedCompany, formData.companyId]);
   const [lineItems, setLineItems] = useState<LineItem[]>([
     { id: '1', itemId: '', quantity: 0, rate: 0, amount: 0 },
   ]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
-  const [taxes, setTaxes] = useState<TaxOption[]>([]);
+  const { taxes, loading: taxesLoading, error: taxLoadError } = useTaxes(true, formData.companyId);
   const [items, setItems] = useState<ItemOption[]>([]);
   const [dataLoadWarning, setDataLoadWarning] = useState('');
   const [receiptImage, setReceiptImage] = useState<string>('');
@@ -149,29 +155,6 @@ const AddPurchaseInvoicePage: React.FC = () => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        // Load taxes from API
-        try {
-          const taxesApi = getTaxesApi();
-          const taxesResponse = await taxesApi.getAll();
-          const taxesData = taxesResponse.data as { data?: Array<{ id?: number; name?: string; rate?: number; percentage?: number }> } | Array<{ id?: number; name?: string; rate?: number; percentage?: number }> | undefined;
-          if (taxesData && 'data' in taxesData && taxesData.data) {
-            setTaxes(taxesData.data.map((t) => ({
-              id: String(t.id),
-              name: t.name || '',
-              percentage: t.percentage || 0,
-            })));
-          } else if (Array.isArray(taxesData)) {
-            setTaxes(taxesData.map((t) => ({
-              id: String(t.id),
-              name: t.name || '',
-              percentage: t.rate || t.percentage || 0,
-            })));
-          }
-        } catch (err) {
-          console.error('Error loading taxes from API:', err);
-          setTaxes([]);
-        }
-
         // Load existing invoice for edit mode
         if (isEditMode && id) {
           try {
@@ -211,7 +194,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
                 reference: invoice.reference || '',
                 remarks: invoice.remarks || '',
                 status: apiStatusMap[invoice.status] || 'Draft',
-                taxId: '',
+                taxId: invoice.lines?.[0]?.taxId ? String(invoice.lines[0].taxId) : '',
                 paidAmount: invoice.paidAmount || 0,
                 discount: discountPercent,
                 stockConfirmed: invoice.stockConfirmed || false,
@@ -222,7 +205,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
                   itemId: String(l.itemId),
                   quantity: l.quantity || 0,
                   rate: l.unitPrice || 0,
-                  amount: l.lineTotal || 0,
+                  amount: (l.quantity || 0) * (l.unitPrice || 0),
                 })));
               }
               if (invoice.receiptImage) {
@@ -231,7 +214,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
             }
           } catch (err) {
             console.error('Error loading invoice from API:', err);
-            setError('Failed to load invoice. Please try again.');
+            setError(err instanceof ApiError && err.message ? err.message : 'Failed to load invoice. Please try again.');
           }
         }
       } catch (err: unknown) {
@@ -284,7 +267,9 @@ const AddPurchaseInvoicePage: React.FC = () => {
   );
 
   const handleSelectChange = useCallback((name: string, value: SelectChangeValue) => {
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => name === 'companyId'
+      ? { ...prev, companyId: Number(value), taxId: '' }
+      : { ...prev, [name]: value });
   }, []);
 
   const handleLineItemChange = useCallback((id: string, field: string, value: string | number) => {
@@ -335,14 +320,19 @@ const AddPurchaseInvoicePage: React.FC = () => {
 
   // Calculate totals. `formData.discount` is a percentage (0-99); the actual
   // discount amount is derived from the gross amount at render time.
-  const grossAmount = lineItems.reduce((sum, item) => sum + (item.amount || 0), 0);
-  const selectedTax = taxes.find((t) => t.id === formData.taxId);
-  const taxAmount = selectedTax ? (grossAmount * selectedTax.percentage) / 100 : 0;
+  const selectedTax = taxes.find((t) => String(t.id) === formData.taxId);
+  const amounts = lineItems.map(line => invoiceLineAmounts(line.amount, selectedTax?.rate, selectedTax?.type));
+  const grossAmount = amounts.reduce((sum, line) => sum + line.net, 0);
+  const taxAmount = amounts.reduce((sum, line) => sum + line.tax, 0);
   const discountAmount = (grossAmount * (formData.discount || 0)) / 100;
   const subtotal = grossAmount + taxAmount - discountAmount;
   const balance = subtotal - formData.paidAmount;
 
   const handleSubmit = useCallback(async () => {
+    if (!formData.companyId) {
+      setError('Select a company for this invoice');
+      return;
+    }
     const errors: Record<string, string> = {};
 
     if (!formData.vendorId) errors.vendorId = 'Vendor is required';
@@ -351,7 +341,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
     if (requiresImageAndAccount && !receiptImage) errors.receiptImage = 'Receipt image is required for Bank Transfer and Cheque payments';
     if (requiresImageAndAccount && !formData.accountNumber) errors.accountNumber = 'Account number is required';
     if (!lineItems.some(l => l.itemId)) errors.lineItems = 'At least one line item is required';
-    if (formData.paidAmount > subtotal + 0.01) {
+    if ((!formData.taxId || selectedTax) && formData.paidAmount > subtotal + 0.01) {
       errors.paidAmount = `Paid amount cannot exceed the invoice total (${subtotal.toFixed(2)})`;
     }
 
@@ -367,7 +357,6 @@ const AddPurchaseInvoicePage: React.FC = () => {
 
     try {
       // Prepare API request data
-      const selectedTax = taxes.find((t) => t.id === formData.taxId);
       const apiData = {
         date: formData.date,
         dueDate: formData.dueDate || undefined,
@@ -379,14 +368,14 @@ const AddPurchaseInvoicePage: React.FC = () => {
         accountNumber: formData.accountNumber || undefined,
         reference: formData.reference || undefined,
         remarks: formData.remarks || undefined,
-        companyId: formData.companyId ? Number(formData.companyId) : 1,
+        companyId: Number(formData.companyId),
         lines: lineItems.filter(l => l.itemId).map((l) => ({
           itemId: Number(l.itemId),
           description: items.find(i => i.id === l.itemId)?.name || '',
           quantity: l.quantity,
           unitPrice: l.rate,
           taxId: formData.taxId ? Number(formData.taxId) : undefined,
-          taxAmount: selectedTax ? (l.amount * selectedTax.percentage) / 100 : 0,
+          taxAmount: invoiceLineAmounts(l.amount, selectedTax?.rate, selectedTax?.type).tax,
           lineTotal: l.amount,
         })),
         receiptImage: receiptImage || undefined,
@@ -412,7 +401,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
       setError(message);
       setIsSubmitting(false);
     }
-  }, [formData, items, taxes, lineItems, receiptImage, navigate, isEditMode, id, requiresImageAndAccount]);
+  }, [formData, items, selectedTax, subtotal, discountAmount, lineItems, receiptImage, navigate, isEditMode, id, requiresImageAndAccount]);
 
   const handleCancel = useCallback(() => {
     navigate('/purchase/invoice');
@@ -424,8 +413,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
       const company = companiesData.find((c) => c.id === Number(formData.companyId));
       const vendor = vendors.find((v) => v.id === formData.vendorId);
       const validLines = lineItems.filter((l) => l.itemId);
-      const selectedTaxOpt = taxes.find((t) => t.id === formData.taxId);
-      const taxRate = selectedTaxOpt ? selectedTaxOpt.percentage : 0;
+      const taxRate = selectedTax?.rate ?? 0;
 
       await downloadInvoicePdf({
         variant: 'purchase',
@@ -448,6 +436,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
           description: items.find((i) => i.id === l.itemId)?.name || '',
           unitPrice: l.rate,
           taxRatePercent: taxRate,
+          taxType: selectedTax?.type,
         })),
         discountPercent: formData.discount || 0,
         paidAmount: formData.paidAmount || 0,
@@ -456,7 +445,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
       console.error('Error generating PDF:', err);
       setError('Failed to generate PDF. Please try again.');
     }
-  }, [formData, lineItems, companiesData, vendors, items, taxes]);
+  }, [formData, lineItems, companiesData, vendors, items, selectedTax]);
 
   // Show skeleton while loading in edit mode
   if (isLoading) {
@@ -466,6 +455,13 @@ const AddPurchaseInvoicePage: React.FC = () => {
   return (
     <Box sx={{ p: 3, maxWidth: 1400, mx: 'auto', bgcolor: '#F9FAFB', minHeight: '100vh' }}>
       <PageHeader title={isEditMode ? 'Update Purchase Invoice' : 'Purchase Invoice'} backPath="/purchase/invoice" />
+
+      {taxLoadError && <Alert severity="error" sx={{ mb: 2 }}>{taxLoadError}</Alert>}
+      {formData.taxId && !taxesLoading && !taxLoadError && !selectedTax && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Tax #{formData.taxId} is unavailable for this company. Choose an active tax or select No tax to remove it.
+        </Alert>
+      )}
 
       {dataLoadWarning && (
         <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setDataLoadWarning('')}>
@@ -487,6 +483,7 @@ const AddPurchaseInvoicePage: React.FC = () => {
                 <FormControl fullWidth size="small">
                   <Select
                     value={formData.companyId}
+                    disabled={isEditMode}
                     onChange={(e) => handleSelectChange('companyId', e.target.value as SelectChangeValue)}
                     displayEmpty
                     sx={{ bgcolor: 'white' }}
@@ -776,13 +773,18 @@ const AddPurchaseInvoicePage: React.FC = () => {
                 <FormControl size="small" sx={{ minWidth: 120 }}>
                   <Select
                     value={formData.taxId}
+                    disabled={!formData.companyId || taxesLoading}
+                    inputProps={{ 'aria-label': 'Invoice tax' }}
                     onChange={(e) => handleSelectChange('taxId', e.target.value as SelectChangeValue)}
                     displayEmpty
                     sx={{ bgcolor: 'white' }}
                   >
-                    <MenuItem value="">Select Tax</MenuItem>
+                    {formData.taxId && !selectedTax && (
+                      <MenuItem disabled hidden value={formData.taxId}>Tax #{formData.taxId} unavailable</MenuItem>
+                    )}
+                    <MenuItem value="">No tax</MenuItem>
                     {taxes.map((tax) => (
-                      <MenuItem key={tax.id} value={tax.id}>{tax.name} ({tax.percentage}%)</MenuItem>
+                      <MenuItem key={tax.id} value={String(tax.id)}>{tax.name} ({tax.rate}%)</MenuItem>
                     ))}
                   </Select>
                 </FormControl>

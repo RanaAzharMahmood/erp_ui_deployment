@@ -5,11 +5,13 @@ import {
   Typography,
   Divider,
   InputAdornment,
+  MenuItem,
 } from '@mui/material';
 import { Description as DescriptionIcon } from '@mui/icons-material';
 import FormSection from '../common/FormSection';
 import { TaxFormData } from './taxTypes';
 import { TaxFieldErrors } from '../../hooks/useTaxForm';
+import { useCompanies } from '../../hooks/useCompanies';
 
 interface TaxFormProps {
   formData: TaxFormData;
@@ -20,6 +22,27 @@ interface TaxFormProps {
     taxName?: string;
     note?: string;
   };
+}
+
+function TaxCompanySelect({ formData, fieldErrors, onInputChange }: TaxFormProps) {
+  const { companies, loading, error } = useCompanies();
+  return (
+    <TextField
+      select
+      fullWidth
+      required
+      label="Company"
+      size="small"
+      name="companyId"
+      value={formData.companyId}
+      onChange={onInputChange}
+      disabled={loading}
+      error={Boolean(error || fieldErrors?.companyId)}
+      helperText={error || fieldErrors?.companyId}
+    >
+      {companies.map(company => <MenuItem key={company.id} value={String(company.id)}>{company.name}</MenuItem>)}
+    </TextField>
+  );
 }
 
 const TaxForm: React.FC<TaxFormProps> = ({
@@ -38,6 +61,13 @@ const TaxForm: React.FC<TaxFormProps> = ({
     <FormSection title="Tax Details" icon={<DescriptionIcon />}>
       <Divider sx={{ mb: 3, mt: -1 }} />
       <Grid container spacing={2.5}>
+        <Grid item xs={12}>
+          {formData.companyName ? (
+            <TextField fullWidth label="Company" size="small" value={formData.companyName} InputProps={{ readOnly: true }} />
+          ) : (
+            <TaxCompanySelect formData={formData} fieldErrors={fieldErrors} onInputChange={onInputChange} />
+          )}
+        </Grid>
         <Grid item xs={12} sm={6}>
           <Typography
             variant="body2"
