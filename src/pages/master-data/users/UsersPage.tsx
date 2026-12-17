@@ -49,7 +49,7 @@ interface UsersApiResponse {
   data: ApiUser[];
 }
 
-const USER_ROLES = ['Admin', 'Manager', 'Accountant', 'User'];
+const USER_ROLES = ['Manager', 'Employee'];
 const STATUSES = ['Active', 'Inactive'];
 
 const UsersPage: React.FC = () => {
@@ -157,7 +157,7 @@ const UsersPage: React.FC = () => {
       const customEvent = event as CustomEvent;
       const { values } = customEvent.detail;
       setSelectedCompany(values.company || '');
-      setSelectedRole(values.role || '');
+      setSelectedRole(USER_ROLES.includes(values.role) ? values.role : '');
       setSelectedStatus(values.status || '');
       setPage(0);
     };
@@ -186,7 +186,7 @@ const UsersPage: React.FC = () => {
         !selectedCompany ||
         user.companyAccess.some((access) => access.companyName === selectedCompany);
 
-      const matchesRole = !selectedRole || (user.roleName && user.roleName === selectedRole);
+      const matchesRole = !selectedRole || user.roleName?.toLowerCase() === selectedRole.toLowerCase();
 
       const matchesStatus = !selectedStatus || user.status === selectedStatus;
 
